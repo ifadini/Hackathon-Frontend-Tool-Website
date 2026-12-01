@@ -4,6 +4,7 @@ import { useStore } from '../state/store';
 import type { Palette } from '../state/types';
 import { useUi, toast } from '../hooks/useUi';
 import { downloadText, pickTextFile } from '../hooks/files';
+import { countCustomColors, notifyCustomReset } from '../hooks/actions';
 import { PaletteCard } from './PaletteCard';
 import { PaletteEditor } from './PaletteEditor';
 import { PromptDialog } from './PromptDialog';
@@ -94,8 +95,10 @@ export function PalettePanel() {
               mode={mode}
               onApply={() => {
                 setPreviewRoles(null);
+                const customBefore = countCustomColors();
                 applyPalette(p.id);
                 toast(`Applied “${p.name}”`, 'success');
+                notifyCustomReset(customBefore);
               }}
               onFavorite={() => toggleFavorite(p.id)}
               onEdit={() => editPalette(p)}

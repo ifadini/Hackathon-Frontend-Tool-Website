@@ -131,6 +131,7 @@ kbd,
   grid-template-columns: 260px minmax(0, 1fr) 320px;
   min-height: 0;
   position: relative;
+  overflow: hidden; /* off-screen drawers must not widen the page on phones */
 }
 .panel {
   background: var(--panel);

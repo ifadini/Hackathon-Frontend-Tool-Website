@@ -29,7 +29,7 @@ npm run build    # type-check + production build into dist/
 - **Palettes.** Built-in palettes plus your own. Hover a card to preview it and click to apply. You can favourite, duplicate, edit (editing a built-in edits a copy), delete, save the current palette, import or export JSON, or paste a list of hex codes.
 - **Light and dark mode.** Each mode has its own colours.
 - **Contrast checker.** Lists every text/icon pair below WCAG AA (text 4.5:1, icons 3:1). **Fix** adjusts one pair and **Fix all** fixes them all in one undo step. Colour-blindness simulation covers protanopia, deuteranopia and tritanopia.
-- **Notes and references.** Markdown notes with a preview, plus reference links with a label and note (editable and reorderable).
+- **Notes and references.** Markdown notes with a preview, plus reference links with a label and note (editable and reorderable). Links show a letter tile instead of a remote favicon, so the app makes no third-party requests.
 - **Export.** A Markdown design brief, `tokens.json` (design tokens) or a Tailwind colour config. You can copy or download each.
 - **Sessions.** Save the whole project to a JSON file and load it again later. Loading asks for confirmation, because it replaces notes, links and custom palettes. Undo/redo is supported for all design changes.
 
@@ -80,12 +80,14 @@ src/
     color.ts              hex/RGB/HSL conversion, WCAG contrast, colour-blindness
     harmony.ts            palette generation (harmonies, locks, AA enforcement)
     theme.ts              resolving element colours, contrast pairs/issues
+    fix.ts                contrast fixer (adjusts roles first, unlinks only as a last resort)
     export.ts             Markdown brief, tokens.json, Tailwind
     links.ts              URL validation for reference links
   preview/                the mock "Lumen" website (colours via CSS variables only)
   components/             tool UI: top bar, element list, colour/palette/contrast panels,
                           notes & links, export modal, dialogs, toasts
-  hooks/                  UI hooks (keyboard shortcuts, fonts, UI-only state, files)
+  hooks/                  UI hooks (keyboard shortcuts, fonts, UI-only state, files,
+                          shared actions with toasts, narrow-screen defaults)
   styles/                 neutral tool theme (app.css) and the mock site (preview.css)
 Notes/                    architecture contract and review notes
 ```

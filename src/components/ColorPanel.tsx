@@ -180,7 +180,7 @@ export function ColorPanel() {
         <p className="muted small">
           {customCount === 0
             ? 'Every element follows its role.'
-            : `${customCount} element${customCount === 1 ? ' has' : 's have'} a custom colour and won’t change with palettes or Random.`}
+            : `${customCount} element${customCount === 1 ? ' has' : 's have'} a custom colour. Applying a palette or Random resets custom colours to their roles (undo with Ctrl+Z).`}
         </p>
         <ul className="role-grid">
           {ROLE_IDS.map((r) => (

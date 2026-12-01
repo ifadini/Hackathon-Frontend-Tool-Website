@@ -105,3 +105,109 @@ Nothing from milestones 1–4 is committed yet (only the scaffold commit exists)
 - Export modal opens; the brief has all spec sections in the right order with both modes' role values, all 48 elements, mode differences, fonts and radius, accessibility, notes, links, CSS and instructions. A `|` in the project name only appears in the H1, so tables are unaffected.
 - `npx vitest run`: 171/171 pass; `tsc -b --noEmit` is clean. No React warnings in the console.
 - Cleanup: the dev server on :5174 is stopped and the `palette-studio:v1` localStorage key is removed.
+
+---
+
+# Final review — milestone 5 — 2026-12-01
+
+Reviewed `git diff e928b1d 6582da0`. I ran `vitest` (211/211 pass), `tsc -b --noEmit` (clean) and `vite build` (clean), then drove the app on :5174 in the browser pane at desktop and 375px widths.
+
+## Summary (verdict: PASS WITH FIXES)
+Every milestone 1–4 blocker and should-fix is fixed and verified.
+- The new role-based contrast fixer works well. In 165 realistic cases (a built-in palette with one role set to a random colour, both modes), "Fix all" left 0 issues and 0 unlinked elements. It also never broke a pair that was passing before the fix.
+- The v1→v2 migration, throttled storage, mode-aware undo, session confirmation, notes sanitising and alert contrast checks all behave correctly.
+
+There are no blockers. Four new should-fixes, all small:
+1. Edge-clicking makes the preview's form inputs mostly select "Input border".
+2. The ColorPanel text now gives wrong information about custom colours, because Random and palettes now drop them.
+3. A pre-existing horizontal overflow on phones, which the new overflow menu makes visible.
+4. Favicons were removed although the spec asks for them.
+
+Process: 6582da0 is committed but not pushed. `git status` shows `origin/main [gone]`.
+
+## Status of earlier findings
+
+| # | Finding | Status | Evidence |
+| --- | --- | --- | --- |
+| B1 | Fix unlinks elements; palettes/Random stop reaching them | **Fixed** | Repeated the old repro (text `#bbbbbb`, muted `#cccccc`, 15 issues) → Fix all: 1 undo step, 0 remaining, **0 unlinked**. The text and muted roles themselves were adjusted to `#737373`. Then applying Forest gave 0 issues and 0 unlinked elements. There is now a "Relink all" button. |
+| S1 | Load session silently overwrites notes/links/palettes | **Fixed** | "Replace current project?" alertdialog with Cancel / Save current first / Choose file…, on desktop and in the mobile overflow menu. It still can't be undone, but the dialog says so. |
+| S2 | Dark-mode footer is a white slab | **Fixed** | `darkDefaultRole` (footer → surface/muted/text). Screenshot shows a dark footer. A v1 localStorage state with old dark links migrated to the new links, a deliberate override (`hero.headline` `#ff00ff`) was kept, and the stored version became 2. |
+| S3 | Shadow exported as near-white | **Fixed** | Dark default is `background`. The export states the opacities and includes `--shadow-sm/lg` in the CSS. |
+| S4 | Alert text fails AA unreported; export unclear | **Fixed** | Tint checks added; all 14 built-ins × 2 modes now report 0 issues. 180 Random runs: 0 issues. The export has a "How these colours are painted" section and an `.alert` CSS rule. |
+| S5 | Notes break the brief | **Fixed** | `# Brand` → `### Brand`. An unclosed ```` ``` ```` is closed before `<!-- END DESIGNER NOTES -->`, and `#` inside the fence is left alone. |
+| S6 | Hex-list paste gives an unusable theme | **Fixed** | The coolors 5-colour list gives a light background, white surface, dark text and 0 issues in both modes. 1 and 2 colours are accepted. (Nit: paste order is ignored; see N-new-3.) |
+| S7 | Fix all = N undo steps | **Fixed** | 1 step. |
+| S8 | Undo silently changes the hidden mode | **Fixed** | Undo/redo switches to the mode the change was made in. (Nit: N-new-2.) |
+| S9 | Mobile top bar 4 rows | **Fixed** | Now 2 rows (~87px). Harmony, vision simulation, save/load/reset moved to a "More options" menu. Device defaults to mobile on first narrow load. See S-new-3 for the overflow problem. |
+| N1 | `escapeLinkUrl` parens | Fixed | `Foo_(bar` → `Foo_%28bar` |
+| N2 | `[x](javascript:…)` shows "x)" / no code fences | Fixed | renders `<span>x</span>`; fenced code renders as `<pre>` |
+| N3 | Ctrl+Z dead on slider/select/checkbox | Fixed | only text-type inputs keep native undo (code check) |
+| N4 | `localhost:3000` rejected | Fixed | accepted → `https://localhost:3000/` |
+| N5 | Reset / project name | Fixed | Reset now keeps the name; the dialog text matches |
+| N6 | Same element on other backgrounds / gradient end | Fixed | extra checks for the hero card and the gradient end |
+| N7 | "AAA" for icons | Fixed | "Pass/Fail 3:1" |
+| N8 | Built-ins not editable | Fixed | Edit opens a copy (nit: Cancel leaves the copy behind) |
+| N9 | `card.border` not clickable | Fixed, but regressed inputs | see S-new-1 |
+| N10 | Tailwind snippet | Fixed | hex DEFAULT/dark per role; opacity modifiers work |
+| N11 | Notes lost on fast reload | Fixed | pagehide/beforeunload flush (store and notes debounce). A project-name change followed immediately by `location.reload()` survived. |
+| N12 | Favicon 404s in console | Fixed, but by dropping the feature | see S-new-4 |
+| N13 | localStorage write per picker move | Fixed | 50 picker moves over 1.4s → 3 writes; recents only take the final colour |
+| N14 | Impossible locks give no feedback | Fixed | toast "Locked colours make AA impossible for: …" |
+| N15 | Brief too long | Fixed | only failing pairs are listed; 17.8KB → mostly CSS |
+
+## New findings
+
+### Should-fix
+
+#### S-new-1. Edge-picking uses screen pixels, so most of each form input selects "Input border"
+- Where: `src/preview/Preview.tsx:17` (`EDGE_PX = 6`, compared against on-screen distances), `src/preview/MockSite.tsx` (`data-el-edge="input.border"` on the four inputs)
+- Evidence: the preview runs at 34% scale in a 1024px window. An input is about 15.6px tall on screen, so only a ~3.6px strip in the middle stays outside the 6px edge zone. Clicking every pixel of the "Team size" input selected `input.border` 2121 times and `input.bg` 644 times, i.e. **76% border**. The other inputs behave the same, so input.text, input.placeholder and input.focus can only be hit in a thin middle strip. Cards are fine (card.bg still won most of the card's area).
+- Fix: scale the edge zone with the preview (`EDGE_PX * scale`, ~2px at 34%), and cap it at ~20% of the node's smaller side. Or only apply edge-picking to the card.
+
+#### S-new-2. ColorPanel says custom colours survive palettes/Random, but both now discard them silently
+- Where: `src/components/ColorPanel.tsx:183` ("…won’t change with palettes or Random"), `src/state/store.ts` (`randomize` and `applyPalette` now call `applyRoles(…, relink=true)` for **both** modes)
+- Evidence: the code relinks every element on Random and on palette apply. The panel tells the user the opposite. A user who reads this and presses Space loses every hand-picked override in both modes. There is no toast, so only Undo recovers them. `applyPalette`'s `keepOverrides` option is not exposed in the UI.
+- Fix: correct the text ("…Random and palettes will reset them; Undo restores"). After Random/apply, if overrides were dropped, show a toast "N custom colours were reset — Undo". Better still, keep user overrides and relink only elements that were unlinked by Fix.
+
+#### S-new-3. Off-canvas drawers make the page wider than the screen on phones (pre-existing, now visible)
+- Where: `src/styles/app.css:1403-1427` (`.panel-right { transform: translateX(100%) }` inside `.workspace`, which does not clip overflow)
+- Evidence: in 375px mobile emulation, `innerWidth` and `documentElement.scrollWidth` were **706px**. Tapping "More options" panned the visual viewport by 94px, so the newly opened menu appeared partly off-screen and the page shifted sideways. Injecting `.workspace{overflow:hidden}` at runtime brought both back to 375px, and the menu then rendered correctly (screenshot taken).
+- Fix: add `overflow: hidden` (or `overflow-x: clip`) to `.workspace` (or `.app`).
+
+#### S-new-4. Reference-link favicons were removed; the spec asks for them
+- Where: `src/components/LinksList.tsx` (`SiteAvatar` letter tile replaces the `google.com/s2/favicons` image)
+- Evidence: the spec (§6) says "Show the domain and favicon (via `https://www.google.com/s2/favicons?domain=`)". The fix for N12 dropped the favicon instead of tolerating the 404 for unknown domains. The README does not mention the change.
+- Fix: this is a product decision for the user. Either restore the favicon `<img>` with the letter tile as `onError` fallback (accepting console 404s for unknown domains), or keep the letter tiles and record the deviation in the README.
+
+### Nits
+- N-new-1. Session import accepts `version: 1.5` and rejects the string `"2"` with "Unsupported session version: 2", which reads as if v2 were unsupported. Use `Number.isInteger` and quote the value.
+- N-new-2. Undo of a mode-independent change (radius, font) switches the preview to the mode that was active at the time (repro: change radius in light, switch to dark, Undo → jumps to light). Harmless but surprising. Only switch mode when `themes[mode]` actually differs.
+- N-new-3. "From hex list" ignores paste order. In the coolors example the first colour `#264653` became *text*, and primary became a darkened `#e76f51` (`#cf401d`). Users usually list their brand colour first. Consider "first saturated colour = primary".
+- N-new-4. "Save current first" in the load dialog downloads the session and opens the file picker in the same click. That works, but two things happening at once can confuse; consider the label "Save, then choose file…".
+- N-new-5. On first narrow load, `useNarrowDefaults` persists `device: 'mobile'` in the design store, so the same project later opened on a desktop starts in the mobile preview.
+- N-new-6. "Edit" on a built-in creates the copy before the editor opens, so Cancel leaves an unwanted "(copy)" palette.
+- N-new-7. README "Project structure" omits `src/lib/fix.ts` and `src/hooks/actions.ts` / `useNarrowDefaults.ts`. It also says "Generated palettes meet WCAG AA" without the locked-colours caveat that the app itself shows.
+- N-new-8. `fixAllContrastIssues` can take up to ~230ms on extreme random role sets (p95 184ms, measured in the browser). That is fine for a button, but don't call it on every change.
+- N-new-9. With pathological role sets (random hexes for all 12 roles), Fix all leaves issues in ~1/3 of cases (two-background elements `content.h2/muted`, and alerts on a mid-grey surface). This is best effort and expected. The "N still below AA" toast reports it correctly.
+
+## README check
+- Accurate: setup commands, features (Relink all, edit-a-copy, Fix all = one undo step, load confirmation), keyboard shortcuts table, the export→Claude workflow, the neutral chrome. The screenshot `docs/screenshot.jpg` is real and current.
+- Inaccurate or incomplete: N-new-7 above. It does not mention that Random and palettes reset custom element colours (S-new-2), or the favicon deviation (S-new-4).
+
+## Verified OK
+- `src/lib/fix.ts`:
+  - Linked element → adjusts its role. Locked role → tries the background's role. Otherwise unlinks.
+  - 150 random role sets: outcome role 131 / background-role 6 / unlinked 13.
+  - Only 1 previously passing pair broke, and that was in an impossible hero-gradient case.
+  - Realistic cases: 0 remaining, 0 unlinked.
+- v1→v2 migration: localStorage (zustand `migrate`) and session files (`version: 1` accepted and upgraded, `3` rejected). Deliberate overrides are preserved.
+- Throttled storage: trailing write every 500ms, flushed on `pagehide`. `getItem` returns the pending value. Storage errors are swallowed.
+- Mode-aware undo/redo: both switch to the mode where the change was made; redo restores correctly.
+- Notes export: headings demoted, fences closed, BEGIN/END markers present. Instruction 10 refers to the markers.
+- Markdown preview: `javascript:` links render as plain text, `<img onerror>` is escaped, mailto and https links work, code fences render.
+- Overflow menu: closes on outside pointerdown and Escape, returns focus to the button, and its actions close it. Duplicate harmony/vision selects use separate ids.
+- Space: no randomise on checkboxes, selects or sliders; Random shows the locked-AA toast when relevant.
+- Link editing now includes the URL, re-validated (bad URL shows an error and is not saved).
+- Built-ins: 14 palettes × 2 modes pass every check, including alert tints and the hero card. Random over 6 harmonies × 30 runs × 2 modes: 0 issues.
+- Build is clean. The only console errors were `ERR_CONNECTION_REFUSED` from Vite's HMR client while the server was restarting (test artifact).
+- Cleanup: the dev server on :5174 is stopped (an orphaned `vite.js` process was killed too). localStorage keys `palette-studio:v1` and `palette-studio:ui` are removed. The tab was moved off the app first, so throttled writes could not recreate them.

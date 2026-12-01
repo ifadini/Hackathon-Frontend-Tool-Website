@@ -24,7 +24,8 @@ function elementAt(e: MouseEvent): string | null {
   if (edge) {
     const r = node.getBoundingClientRect();
     const d = Math.min(e.clientX - r.left, r.right - e.clientX, e.clientY - r.top, r.bottom - e.clientY);
-    if (d <= EDGE_PX) return edge;
+    // Rect is in screen px (preview may be scaled down): keep the edge zone thin relative to the node.
+    if (d <= Math.min(EDGE_PX, 0.15 * Math.min(r.width, r.height))) return edge;
   }
   return node.getAttribute('data-el');
 }
