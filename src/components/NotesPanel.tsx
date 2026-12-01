@@ -45,6 +45,17 @@ function NotesEditor() {
     setNotes(v);
   }, 300);
 
+  // Don't lose the last keystrokes on reload / tab close.
+  useEffect(() => {
+    const flush = () => save.flush();
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+    };
+  }, [save]);
+
   // External changes (session import / reset) replace the draft.
   useEffect(() => {
     if (notes !== lastSent.current) {

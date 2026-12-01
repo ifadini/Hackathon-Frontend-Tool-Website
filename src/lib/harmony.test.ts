@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { BUILT_IN_PALETTES } from '../data/palettes';
 import { ROLE_IDS, type Harmony, type Mode, type RoleColors } from '../state/types';
-import { contrastRatio, hexToHsl, isValidHex, normalizeHex } from './color';
+import { contrastRatio, hexToHsl, isValidHex, mix, normalizeHex } from './color';
 import {
   allRolePairs,
-  completeRoles,
+  paletteFromBrandColors,
+  roleContrastProblems,
   deriveMode,
   enforceAccessibility,
   generatePalette,
   generatePalettePair,
   makeSeed,
 } from './harmony';
-import { contrastIssues, defaultTheme } from './theme';
+import { contrastIssues, defaultTheme, rolePairRatio } from './theme';
 
 /** Deterministic mulberry32 PRNG. */
 function seeded(seed: number) {
@@ -34,17 +35,17 @@ const hueDist = (a: number, b: number) => {
   return d > 180 ? 360 - d : d;
 };
 
-function expectAccessible(roles: RoleColors) {
+function expectAccessible(roles: RoleColors, mode: Mode = "light") {
   for (const r of ROLE_IDS) expect(normalizeHex(roles[r])).toBe(roles[r]);
   expect(contrastRatio(roles.text, roles.background)).toBeGreaterThanOrEqual(4.5);
   expect(contrastRatio(roles.text, roles.surface)).toBeGreaterThanOrEqual(4.5);
   expect(contrastRatio(roles.muted, roles.background)).toBeGreaterThanOrEqual(4.5);
   expect(contrastRatio(roles.surface, roles.primary)).toBeGreaterThanOrEqual(4.5);
   expect(contrastRatio(roles.surface, roles.secondary)).toBeGreaterThanOrEqual(4.5);
-  for (const p of allRolePairs()) {
-    expect(contrastRatio(roles[p.fg], roles[p.bg]), `${p.fg}/${p.bg}`).toBeGreaterThanOrEqual(p.target);
+  for (const p of allRolePairs(mode)) {
+    expect(rolePairRatio(roles, p), `${p.fg}/${p.bg}`).toBeGreaterThanOrEqual(p.target);
   }
-  expect(contrastIssues(defaultTheme(roles))).toEqual([]);
+  expect(contrastIssues(defaultTheme(roles, mode))).toEqual([]);
 }
 
 describe('generatePalette', () => {
@@ -52,7 +53,7 @@ describe('generatePalette', () => {
     for (const mode of MODES) {
       it(`${harmony} / ${mode} is AA-safe across many seeds`, () => {
         for (let i = 0; i < 40; i++) {
-          expectAccessible(generatePalette(harmony, mode, base[mode], {}, seeded(i * 7919 + 1)));
+          expectAccessible(generatePalette(harmony, mode, base[mode], {}, seeded(i * 7919 + 1)), mode);
         }
       });
     }
@@ -119,8 +120,8 @@ describe('generatePalettePair', () => {
   it('produces both modes AA-safe with shared hues', () => {
     for (let i = 0; i < 20; i++) {
       const pair = generatePalettePair('split-complementary', 'light', { light: base.light, dark: base.dark }, {}, seeded(i + 100));
-      expectAccessible(pair.light);
-      expectAccessible(pair.dark);
+      expectAccessible(pair.light, 'light');
+      expectAccessible(pair.dark, 'dark');
       expect(hueDist(hexToHsl(pair.light.primary).h, hexToHsl(pair.dark.primary).h)).toBeLessThan(8);
     }
   });
@@ -130,20 +131,58 @@ describe('generatePalettePair', () => {
   });
 });
 
-describe('enforceAccessibility / deriveMode / completeRoles', () => {
+describe('enforceAccessibility / deriveMode / roleContrastProblems', () => {
   it('fixes a bad unlocked palette', () => {
-    const bad: RoleColors = { ...base.light, text: '#cccccc', muted: '#dddddd', primary: '#99ccff', secondary: '#ffff00' };
-    expectAccessible(enforceAccessibility(bad));
+    const bad: RoleColors = { ...base.light, text: '#cccccc', muted: '#dddddd', primary: '#99ccff', secondary: '#ffff00', warning: '#fbbf24' };
+    expectAccessible(enforceAccessibility(bad, {}, 'light'), 'light');
   });
   it('derives an accessible dark mode from every built-in light set', () => {
-    for (const p of BUILT_IN_PALETTES) expectAccessible(deriveMode(p.light, 'dark'));
+    for (const p of BUILT_IN_PALETTES) expectAccessible(deriveMode(p.light, 'dark'), 'dark');
   });
-  it('completes a partial role set keeping provided colours', () => {
-    const out = completeRoles({ primary: '#0f766e', secondary: '#7c2d12', accent: '#ca8a04' }, 'light');
-    expect(out.primary).toBe('#0f766e');
-    expect(out.secondary).toBe('#7c2d12');
-    expect(out.accent).toBe('#ca8a04');
-    expect(contrastRatio(out.text, out.background)).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(out.primary, out.surface)).toBeGreaterThanOrEqual(4.5);
+  it('alert text passes on its own 14% tint', () => {
+    for (let i = 0; i < 20; i++) {
+      const out = generatePalette('random', 'light', base.light, {}, seeded(i + 500));
+      for (const r of ['success', 'warning', 'error', 'info'] as const) {
+        expect(contrastRatio(out[r], mix(out.surface, out[r], 0.14))).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+  it('roleContrastProblems is empty for generated palettes and flags impossible locks', () => {
+    expect(roleContrastProblems(generatePalette('triadic', 'light', base.light, {}, seeded(7)), 'light')).toEqual([]);
+    const current = { ...base.light, background: '#ff0000', primary: '#ff2222' };
+    const locks = { background: true, primary: true };
+    const out = generatePalette('random', 'light', current, locks, seeded(3));
+    const problems = roleContrastProblems(out, 'light', locks);
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems.some((p) => p.locked && (p.fg === 'primary' || p.bg === 'primary'))).toBe(true);
+  });
+});
+
+describe('paletteFromBrandColors', () => {
+  it('turns a typical 5-colour coolors palette into an AA-safe theme', () => {
+    const out = paletteFromBrandColors(['#264653', '#2a9d8f', '#e9c46a', '#f4a261', '#e76f51'])!;
+    expectAccessible(out.light, 'light');
+    expectAccessible(out.dark, 'dark');
+    // the very dark colour becomes the text colour; background stays light
+    expect(out.light.text).toBe('#264653');
+    expect(hexToHsl(out.light.background).l).toBeGreaterThan(90);
+    // brand hues are kept
+    const hues = ['#2a9d8f', '#e9c46a', '#f4a261', '#e76f51'].map((h) => hexToHsl(h).h);
+    expect(hues.some((h) => hueDist(h, hexToHsl(out.light.primary).h) < 3)).toBe(true);
+  });
+  it('accepts a single colour and keeps it exactly when it already passes', () => {
+    const out = paletteFromBrandColors(['#1d4ed8'])!;
+    expect(out.light.primary).toBe('#1d4ed8');
+    expectAccessible(out.light, 'light');
+    expectAccessible(out.dark, 'dark');
+  });
+  it('accepts two colours incl. a light background', () => {
+    const out = paletteFromBrandColors(['#f4f1de', '#e07a5f'])!;
+    expect(out.light.background).toBe('#f4f1de');
+    expect(hueDist(hexToHsl(out.light.primary).h, hexToHsl('#e07a5f').h)).toBeLessThan(3);
+    expectAccessible(out.light, 'light');
+  });
+  it('returns null for no colours', () => {
+    expect(paletteFromBrandColors([])).toBeNull();
   });
 });

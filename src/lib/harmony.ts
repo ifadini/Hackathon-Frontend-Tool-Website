@@ -1,6 +1,6 @@
-import { ROLE_IDS, type Harmony, type Mode, type RoleColors, type RoleId } from '../state/types';
-import { ensureContrast, hexToHsl, hslToHex, type ContrastConstraint } from './color';
-import { rolePairs, type RolePair } from './theme';
+import { ROLE_IDS, type Harmony, type Hex, type Mode, type RoleColors, type RoleId } from '../state/types';
+import { contrastRatio, ensureContrast, hexToHsl, hslToHex, type ContrastConstraint } from './color';
+import { rolePairRatio, rolePairs, type RolePair } from './theme';
 
 export type Rng = () => number;
 export type Locks = Partial<Record<RoleId, boolean>>;
@@ -103,31 +103,31 @@ function rawRoles(seed: PaletteSeed, mode: Mode): RoleColors {
 
 const BASE_ROLES: RoleId[] = ['background', 'surface'];
 const FIX_ORDER: RoleId[] = ['text', 'muted', 'border', 'primary', 'secondary', 'accent', 'success', 'error', 'warning', 'info'];
-/** Extra requirements not expressed in the element registry (alert fills on surfaces). */
-const EXTRA_PAIRS: RolePair[] = [
-  { fg: 'warning', bg: 'surface', target: 3 },
-  { fg: 'info', bg: 'surface', target: 3 },
-];
 
-export const allRolePairs = (): RolePair[] => [...rolePairs(), ...EXTRA_PAIRS];
+/** Every role-level requirement for a mode (registry checks, extra checks, alert tints). */
+export const allRolePairs = (mode: Mode = 'light'): RolePair[] => rolePairs(mode);
 
 function constraintsFor(role: RoleId, roles: RoleColors, settled: Set<RoleId>, pairs: RolePair[]): ContrastConstraint[] {
   const out: ContrastConstraint[] = [];
   for (const p of pairs) {
-    const other = p.fg === role ? p.bg : p.bg === role ? p.fg : null;
-    if (other && settled.has(other)) out.push({ bg: roles[other], target: p.target });
+    if (p.fg === role && settled.has(p.bg)) {
+      out.push({ bg: roles[p.bg], target: p.target, ...(p.tint ? { tint: p.tint } : {}) });
+    } else if (p.bg === role && !p.tint && settled.has(p.fg)) {
+      // Tinted pairs can't be solved from the background side; they are best effort there.
+      out.push({ bg: roles[p.fg], target: p.target });
+    }
   }
   return out;
 }
 
 /**
- * Adjusts unlocked roles (lightness only) so every role pair implied by the element registry
- * meets WCAG AA. Locked roles are never changed; when locked colours make a pair impossible the
- * result is best effort.
+ * Adjusts unlocked roles (lightness only) so every role pair required in `mode` meets WCAG AA.
+ * Locked roles are never changed; when locked colours make a pair impossible the result is
+ * best effort — use `roleContrastProblems` to find out what still fails.
  */
-export function enforceAccessibility(input: RoleColors, locks: Locks = {}): RoleColors {
+export function enforceAccessibility(input: RoleColors, locks: Locks = {}, mode: Mode = 'light'): RoleColors {
   const roles = { ...input };
-  const pairs = allRolePairs();
+  const pairs = allRolePairs(mode);
   const lockedSet = new Set(ROLE_IDS.filter((r) => locks[r]));
 
   // 1. Backgrounds yield to locked foregrounds.
@@ -147,11 +147,28 @@ export function enforceAccessibility(input: RoleColors, locks: Locks = {}): Role
   return roles;
 }
 
+export interface RoleProblem extends RolePair {
+  ratio: number;
+  /** True when both roles of the pair are locked (the generator was not allowed to fix it). */
+  locked: boolean;
+}
+
+/**
+ * Role pairs that fail AA for a role set in `mode`. After `randomize`, anything listed here is
+ * caused by locks (unlocked roles are always fixed) — the UI can show "Locked colours make AA
+ * impossible" when this is non-empty.
+ */
+export function roleContrastProblems(roles: RoleColors, mode: Mode, locks: Locks = {}): RoleProblem[] {
+  return allRolePairs(mode)
+    .map((p) => ({ ...p, ratio: rolePairRatio(roles, p), locked: !!locks[p.fg] || !!locks[p.bg] }))
+    .filter((p) => p.ratio < p.target);
+}
+
 /** Builds a mode's role set from a seed, keeping locked roles from `current`, AA-enforced. */
 export function generateFromSeed(seed: PaletteSeed, mode: Mode, current: RoleColors, locks: Locks = {}): RoleColors {
   const raw = rawRoles(seed, mode);
   for (const r of ROLE_IDS) if (locks[r]) raw[r] = current[r];
-  return enforceAccessibility(raw, locks);
+  return enforceAccessibility(raw, locks, mode);
 }
 
 /** Generates an AA-safe palette for one mode. Locked roles keep their current value. */
@@ -189,29 +206,68 @@ export function deriveMode(roles: RoleColors, mode: Mode): RoleColors {
   return generateFromSeed(seedFromRoles(roles), mode, roles, {});
 }
 
-/** Fills missing roles around the given ones (given roles are kept as-is, best-effort AA). */
-export function completeRoles(partial: Partial<RoleColors>, mode: Mode): RoleColors {
-  const provided = Object.fromEntries(Object.entries(partial).filter(([, v]) => !!v)) as Partial<RoleColors>;
-  const base = rawRoles(
-    {
-      harmony: 'random',
-      baseHue: 0,
-      hues: [0, 0, 0],
-      sats: [0, 0, 0],
-      jitter: [0.5, 0.5, 0.5],
-      neutralSat: 0,
-    },
-    mode,
-  );
-  const merged: RoleColors = { ...base, ...provided };
-  // Use provided hues where available; fall back to primary's for missing secondary/accent.
-  const seed = seedFromRoles(merged);
-  if (!provided.secondary) seed.hues[1] = wrap(seed.hues[0] + 150);
-  if (!provided.accent) seed.hues[2] = wrap(seed.hues[0] + 210);
-  if (!provided.secondary) seed.sats[1] = Math.max(seed.sats[0] * 0.8, 35);
-  if (!provided.accent) seed.sats[2] = Math.max(seed.sats[0], 60);
-  if (!provided.background) seed.neutralSat = Math.min(seed.sats[0] * 0.2, 18);
-  const locks: Locks = Object.fromEntries(Object.keys(provided).map((k) => [k, true]));
-  return generateFromSeed(seed, mode, merged, locks);
-}
+// ---------------------------------------------------------------------------
+// Palette from a list of brand colours
 
+/** Lightness thresholds for treating a provided colour as background / text instead of brand. */
+const BG_MIN_L = 90;
+const TEXT_MAX_L = 25;
+
+/** Brand-ness ranking: prefer saturated colours that already work as a button on white. */
+const brandScore = (hex: Hex) => {
+  const { s } = hexToHsl(hex);
+  return s + (contrastRatio(hex, '#ffffff') >= 3 ? 100 : 0);
+};
+
+/**
+ * Turns 1+ pasted colours into a full AA-safe light + dark palette.
+ * - With ≥ 2 colours, a very light one (L ≥ 90) becomes the background and a very dark one
+ *   (L ≤ 25) the text colour, if they contrast enough (≥ 7:1).
+ * - The rest are brand colours, ranked by saturation (and whether they work on white):
+ *   primary, secondary, accent. Missing ones are derived (split-complementary hues).
+ * - Neutrals and status colours are derived; everything is then minimally adjusted (lightness
+ *   only, hue kept) to pass AA, so colours that already pass are kept exactly.
+ * Extra colours beyond what fits are ignored.
+ */
+export function paletteFromBrandColors(hexes: Hex[]): Record<Mode, RoleColors> | null {
+  const colors = [...new Set(hexes)];
+  if (colors.length === 0) return null;
+  let rest = colors;
+  let background: Hex | undefined;
+  let text: Hex | undefined;
+  if (colors.length >= 2) {
+    const light = colors.filter((c) => hexToHsl(c).l >= BG_MIN_L).sort((a, b) => hexToHsl(b).l - hexToHsl(a).l)[0];
+    const dark = colors.filter((c) => hexToHsl(c).l <= TEXT_MAX_L).sort((a, b) => hexToHsl(a).l - hexToHsl(b).l)[0];
+    if (light) background = light;
+    if (dark && contrastRatio(dark, background ?? '#ffffff') >= 7) text = dark;
+    rest = colors.filter((c) => c !== background && c !== text);
+    if (rest.length === 0) {
+      // Only neutrals given: use the most saturated one as the brand colour instead.
+      rest = [text ?? background ?? colors[0]];
+      if (rest[0] === text) text = undefined;
+      else background = undefined;
+    }
+  }
+  const brand = [...rest].sort((a, b) => brandScore(b) - brandScore(a)).slice(0, 3);
+
+  const p = hexToHsl(brand[0]);
+  const seed: PaletteSeed = {
+    harmony: 'split-complementary',
+    baseHue: p.h,
+    hues: [p.h, wrap(p.h + 150), wrap(p.h + 210)],
+    sats: [Math.max(p.s, 35), Math.max(p.s * 0.8, 35), Math.max(p.s, 60)],
+    jitter: [0.5, 0.5, 0.5],
+    neutralSat: Math.min(p.s * 0.2, 18),
+  };
+  const raw = rawRoles(seed, 'light');
+  const [primary, secondary, accent] = brand;
+  Object.assign(raw, { primary }, secondary ? { secondary } : {}, accent ? { accent } : {});
+  if (background) {
+    raw.background = background;
+    // keep the surface a touch lighter than a tinted background
+    raw.surface = hexToHsl(background).l >= 99 ? background : '#ffffff';
+  }
+  if (text) raw.text = text;
+  const lightRoles = enforceAccessibility(raw, {}, 'light');
+  return { light: lightRoles, dark: deriveMode(lightRoles, 'dark') };
+}

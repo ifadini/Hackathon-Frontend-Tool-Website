@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   adjustForContrast,
+  constraintRatio,
+  contrastLabel,
+  nonTextLevel,
+  searchLightness,
   contrastRatio,
   ensureContrast,
   hexToHsl,
@@ -139,5 +143,25 @@ describe('mix', () => {
     expect(mix('#000000', '#ffffff', 1)).toBe('#ffffff');
     expect(mix('#000000', '#ffffff', 0.5)).toBe('#808080');
     expect(mix('#000000', '#ffffff', 2)).toBe('#ffffff');
+  });
+});
+
+describe('non-text levels & tinted constraints', () => {
+  it('nonTextLevel / contrastLabel have no AAA for icons', () => {
+    expect(nonTextLevel(10)).toBe('AA');
+    expect(nonTextLevel(2.9)).toBe('Fail');
+    expect(contrastLabel(5, true)).toBe('Pass 3:1');
+    expect(contrastLabel(2, true)).toBe('Fail 3:1');
+    expect(contrastLabel(7.5)).toBe('AAA');
+  });
+  it('ensureContrast handles a background tinted by the foreground itself', () => {
+    const c = { bg: '#ffffff', target: 4.5, tint: 0.14 };
+    expect(constraintRatio('#b45309', c)).toBeLessThan(4.5);
+    const fixed = ensureContrast('#b45309', [c]);
+    expect(contrastRatio(fixed, mix('#ffffff', fixed, 0.14))).toBeGreaterThanOrEqual(4.5);
+  });
+  it('searchLightness returns null when nothing is acceptable', () => {
+    expect(searchLightness('#808080', () => false)).toBeNull();
+    expect(searchLightness('#808080', (c) => c === '#808080')).toBe('#808080');
   });
 });

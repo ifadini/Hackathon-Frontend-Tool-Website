@@ -3,10 +3,11 @@ import { createJSONStorage, persist, type StateStorage } from 'zustand/middlewar
 import { ELEMENTS, ELEMENT_BY_ID } from '../data/elements';
 import { FONT_BY_ID, FONT_PAIRS } from '../data/fonts';
 import { BUILT_IN_PALETTES } from '../data/palettes';
-import { adjustForContrast, normalizeHex } from '../lib/color';
-import { completeRoles, deriveMode, generatePalettePair } from '../lib/harmony';
+import { normalizeHex } from '../lib/color';
+import { fixAllContrastIssues, fixElementContrast } from '../lib/fix';
+import { deriveMode, generatePalettePair, paletteFromBrandColors } from '../lib/harmony';
 import { validateUrl } from '../lib/links';
-import { defaultTheme, resolveElementColor } from '../lib/theme';
+import { defaultTheme, relinkTheme, resolveElementColor } from '../lib/theme';
 import {
   ROLE_IDS,
   type AppState,
@@ -26,7 +27,12 @@ import {
 } from './types';
 
 export const STORAGE_KEY = 'palette-studio:v1';
-export const STORE_VERSION = 1;
+/** localStorage schema version. v2: dark-mode footer/shadow default links (darkDefaultRole). */
+export const STORE_VERSION = 2;
+/** Session file format version (same history as STORE_VERSION; v1 files are upgraded on import). */
+export const SESSION_VERSION = 2;
+/** Writes to localStorage are batched to at most one per this many ms (flushed on page hide). */
+export const PERSIST_THROTTLE_MS = 500;
 export const HISTORY_LIMIT = 100;
 export const COALESCE_MS = 400;
 export const RECENT_LIMIT = 12;
@@ -76,7 +82,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 function defaultDesign(): DesignSnapshot {
   const p = BUILT_IN_PALETTES[0];
   return {
-    themes: { light: defaultTheme(p.light), dark: defaultTheme(p.dark) },
+    themes: { light: defaultTheme(p.light, 'light'), dark: defaultTheme(p.dark, 'dark') },
     radius: 8,
     fontPairId: FONT_PAIRS[0].id,
   };
@@ -121,11 +127,11 @@ export function parseRoles(v: unknown): RoleColors | null {
 }
 
 /** Validates a theme; unknown/missing element entries fall back to their default link. */
-function parseTheme(v: unknown): ThemeColors | null {
+function parseTheme(v: unknown, mode: Mode): ThemeColors | null {
   if (!isRecord(v)) return null;
   const roles = parseRoles(v.roles);
   if (!roles) return null;
-  const theme = defaultTheme(roles);
+  const theme = defaultTheme(roles, mode);
   const els = isRecord(v.elements) ? v.elements : {};
   for (const e of ELEMENTS) {
     const raw = els[e.id];
@@ -138,6 +144,27 @@ function parseTheme(v: unknown): ThemeColors | null {
   const grad = typeof v.heroGradientTo === 'string' ? normalizeHex(v.heroGradientTo) : null;
   theme.heroGradientTo = grad;
   return theme;
+}
+
+/**
+ * v1 → v2: dark themes saved before `darkDefaultRole` existed still link e.g. the footer to the
+ * light-mode role (`text` → a near-white footer). Move such untouched links to the dark default.
+ */
+export function upgradeDarkDefaults(dark: ThemeColors): ThemeColors {
+  const elements = { ...dark.elements };
+  for (const e of ELEMENTS) {
+    if (e.darkDefaultRole && elements[e.id]?.role === e.defaultRole) {
+      elements[e.id] = { role: e.darkDefaultRole, value: dark.roles[e.darkDefaultRole] };
+    }
+  }
+  return { ...dark, elements };
+}
+
+/** Upgrades raw persisted/session data from an older version in place-safe fashion. */
+function upgradeRaw(v: unknown, fromVersion: number): unknown {
+  if (fromVersion >= 2 || !isRecord(v) || !isRecord(v.themes)) return v;
+  const dark = parseTheme(v.themes.dark, 'dark');
+  return dark ? { ...v, themes: { ...v.themes, dark: upgradeDarkDefaults(dark) } } : v;
 }
 
 function parsePalette(v: unknown): Omit<Palette, 'id' | 'builtIn'> & { id?: string; builtIn?: boolean } | null {
@@ -195,8 +222,8 @@ export function sanitizePersisted(v: unknown): PersistedState {
   const d = defaultPersisted();
   if (!isRecord(v)) return d;
   const themesRaw = isRecord(v.themes) ? v.themes : {};
-  const light = parseTheme(themesRaw.light);
-  const dark = parseTheme(themesRaw.dark);
+  const light = parseTheme(themesRaw.light, 'light');
+  const dark = parseTheme(themesRaw.dark, 'dark');
   const locks = noLocks();
   if (isRecord(v.locks)) for (const r of ROLE_IDS) locks[r] = v.locks[r] === true;
   const pick = <T extends string>(val: unknown, allowed: readonly T[], fallback: T): T =>
@@ -253,9 +280,10 @@ export function parseHexList(text: string): { hexes: Hex[]; invalid: string[] } 
 }
 
 // ---------------------------------------------------------------------------
-// storage: localStorage when usable, otherwise in-memory (never throws)
+// storage: localStorage when usable, otherwise in-memory (never throws).
+// Writes are throttled so a picker drag doesn't serialise ~15KB of state on every move.
 
-function safeStorage(): StateStorage {
+function baseStorage(): StateStorage {
   try {
     if (typeof localStorage !== 'undefined') {
       const probe = '__palette_studio_probe__';
@@ -274,6 +302,46 @@ function safeStorage(): StateStorage {
   };
 }
 
+/**
+ * Wraps a storage so `setItem` is written at most once per `ms` (trailing write). Pending
+ * writes are flushed on `pagehide`/`beforeunload`, and reads see the pending value.
+ */
+export function throttledStorage(inner: StateStorage, ms = PERSIST_THROTTLE_MS): StateStorage & { flush(): void } {
+  const pending = new Map<string, string>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    for (const [k, v] of pending) {
+      try {
+        void inner.setItem(k, v);
+      } catch {
+        /* quota exceeded etc. — keep the app running */
+      }
+    }
+    pending.clear();
+  };
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+  }
+  return {
+    getItem: (k) => pending.get(k) ?? inner.getItem(k),
+    setItem: (k, v) => {
+      pending.set(k, v);
+      if (!timer) timer = setTimeout(flush, ms);
+    },
+    removeItem: (k) => {
+      pending.delete(k);
+      return inner.removeItem(k);
+    },
+    flush,
+  };
+}
+
+/** The store's storage; `persistStorage.flush()` forces pending writes (e.g. before export). */
+export const persistStorage = throttledStorage(baseStorage());
+
 // ---------------------------------------------------------------------------
 // undo history (coalescing bookkeeping lives outside state: it is not data)
 
@@ -286,7 +354,13 @@ export function resetHistoryCoalescing(): void {
   lastEditAt = 0;
 }
 
-const snapshot = (s: AppState): DesignSnapshot => ({ themes: s.themes, radius: s.radius, fontPairId: s.fontPairId });
+/** Snapshot of the design, tagged with the mode the change is being made in. */
+const snapshot = (s: AppState, mode: Mode = s.mode): DesignSnapshot => ({
+  mode,
+  themes: s.themes,
+  radius: s.radius,
+  fontPairId: s.fontPairId,
+});
 
 /**
  * Returns the history fields to merge for an edit identified by `key`. Edits with the same key
@@ -309,11 +383,16 @@ const withActiveTheme = (s: AppState, fn: (t: ThemeColors) => ThemeColors): Reco
 
 const addRecent = (list: Hex[], hex: Hex): Hex[] => [hex, ...list.filter((c) => c !== hex)].slice(0, RECENT_LIMIT);
 
-/** Applies role sets to both themes, keeping element links/overrides and gradients. */
-const applyRoles = (themes: Record<Mode, ThemeColors>, roles: Record<Mode, RoleColors>): Record<Mode, ThemeColors> => ({
-  light: { ...themes.light, roles: { ...roles.light } },
-  dark: { ...themes.dark, roles: { ...roles.dark } },
-});
+/** Applies role sets to both themes. relink=true also re-links every element to its default role. */
+const applyRoles = (
+  themes: Record<Mode, ThemeColors>,
+  roles: Record<Mode, RoleColors>,
+  relink: boolean,
+): Record<Mode, ThemeColors> => {
+  const light = { ...themes.light, roles: { ...roles.light } };
+  const dark = { ...themes.dark, roles: { ...roles.dark } };
+  return relink ? { light: relinkTheme(light, 'light'), dark: relinkTheme(dark, 'dark') } : { light, dark };
+};
 
 // ---------------------------------------------------------------------------
 // store
@@ -329,14 +408,15 @@ export const useStore = create<Store>()(
       selectRole: (role) => set({ selectedRole: role, selectedElement: null }),
       hoverElement: (id) => set({ hoveredElement: id }),
 
+
       // editing -------------------------------------------------------------
-      setElementColor: (id, hex) => {
+      setElementColor: (id, hex, opts) => {
         const value = normalizeHex(hex);
         if (!value || !ELEMENT_BY_ID[id]) return;
         set((s) => ({
           ...historyFor(s, `el:${s.mode}:${id}`),
           themes: withActiveTheme(s, (t) => ({ ...t, elements: { ...t.elements, [id]: { role: null, value } } })),
-          recentColors: addRecent(s.recentColors, value),
+          ...(opts?.skipRecent ? {} : { recentColors: addRecent(s.recentColors, value) }),
         }));
       },
 
@@ -352,15 +432,18 @@ export const useStore = create<Store>()(
         }));
       },
 
-      setRoleColor: (role, hex) => {
+      setRoleColor: (role, hex, opts) => {
         const value = normalizeHex(hex);
         if (!value) return;
         set((s) => ({
           ...historyFor(s, `role:${s.mode}:${role}`),
           themes: withActiveTheme(s, (t) => ({ ...t, roles: { ...t.roles, [role]: value } })),
-          recentColors: addRecent(s.recentColors, value),
+          ...(opts?.skipRecent ? {} : { recentColors: addRecent(s.recentColors, value) }),
         }));
       },
+
+      relinkAll: () =>
+        set((s) => ({ ...historyFor(s, null), themes: withActiveTheme(s, (t) => relinkTheme(t, s.mode)) })),
 
       setHeroGradient: (to) => {
         const value = to === null ? null : normalizeHex(to);
@@ -379,21 +462,26 @@ export const useStore = create<Store>()(
       },
 
       // generation & palettes -------------------------------------------------
+      // Randomize re-links every element in BOTH modes to its default role (simplest rule that
+      // guarantees the new palette is fully visible and AA-safe; manual overrides are dropped, but
+      // the step is undoable). Locks are role-level, so they are unaffected.
       randomize: () =>
         set((s) => {
           const roles = generatePalettePair(s.harmony, s.mode, { light: s.themes.light.roles, dark: s.themes.dark.roles }, s.locks);
-          return { ...historyFor(s, null), themes: applyRoles(s.themes, roles) };
+          return { ...historyFor(s, null), themes: applyRoles(s.themes, roles, true) };
         }),
 
       setHarmony: (h) => set({ harmony: h }),
 
       toggleLock: (role) => set((s) => ({ locks: { ...s.locks, [role]: !s.locks[role] } })),
 
-      applyPalette: (id) => {
+      applyPalette: (id, opts) => {
         const p = get().palettes.find((x) => x.id === id);
         if (!p) return;
-        set((s) => ({ ...historyFor(s, null), themes: applyRoles(s.themes, { light: p.light, dark: p.dark }) }));
+        const relink = !opts?.keepOverrides;
+        set((s) => ({ ...historyFor(s, null), themes: applyRoles(s.themes, { light: p.light, dark: p.dark }, relink) }));
       },
+
 
       saveCurrentAsPalette: (name) =>
         set((s) => ({
@@ -465,34 +553,35 @@ export const useStore = create<Store>()(
       createPaletteFromHexList: (name, text) => {
         const { hexes, invalid } = parseHexList(text);
         if (invalid.length) return { ok: false, error: `Not a valid hex colour: ${invalid.slice(0, 3).join(', ')}` };
-        if (hexes.length < 3) return { ok: false, error: 'Enter at least 3 hex colours.' };
-        const partial: Partial<RoleColors> = {};
-        ROLE_IDS.forEach((r, i) => {
-          if (hexes[i]) partial[r] = hexes[i];
-        });
-        const light = completeRoles(partial, 'light');
-        const dark = deriveMode(light, 'dark');
+        if (hexes.length < 1) return { ok: false, error: 'Enter at least one hex colour.' };
+        const result = paletteFromBrandColors(hexes);
+        if (!result) return { ok: false, error: 'Could not build a palette from those colours.' };
         set((s) => ({
-          palettes: [...s.palettes, { id: newId(), name: name.trim() || 'Custom palette', builtIn: false, favorite: false, light, dark }],
+          palettes: [
+            ...s.palettes,
+            { id: newId(), name: name.trim() || 'Custom palette', builtIn: false, favorite: false, ...result },
+          ],
         }));
         return { ok: true };
       },
 
       // contrast --------------------------------------------------------------
       fixContrast: (elementId) => {
-        const def = ELEMENT_BY_ID[elementId];
-        if (!def?.contrastAgainst) return;
+        if (!ELEMENT_BY_ID[elementId]) return;
         const s = get();
-        const theme = s.themes[s.mode];
-        const fg = resolveElementColor(theme, elementId);
-        const bg = resolveElementColor(theme, def.contrastAgainst);
-        const fixed = adjustForContrast(fg, bg, def.kind === 'icon' ? 3 : 4.5);
-        if (fixed === fg && theme.elements[elementId]?.role === null) return;
-        set((st) => ({
-          ...historyFor(st, null),
-          themes: withActiveTheme(st, (t) => ({ ...t, elements: { ...t.elements, [elementId]: { role: null, value: fixed } } })),
-        }));
+        const res = fixElementContrast(s.themes[s.mode], elementId, s.locks);
+        if (res.outcome === 'ok') return;
+        set((st) => ({ ...historyFor(st, null), themes: { ...st.themes, [st.mode]: res.theme } }));
       },
+
+      fixAllContrast: () => {
+        const s = get();
+        const before = s.themes[s.mode];
+        const { theme, remaining } = fixAllContrastIssues(before, s.locks);
+        if (theme !== before) set((st) => ({ ...historyFor(st, null), themes: { ...st.themes, [st.mode]: theme } }));
+        return remaining;
+      },
+
 
       // view ------------------------------------------------------------------
       setMode: (m) => set({ mode: m }),
@@ -536,12 +625,22 @@ export const useStore = create<Store>()(
         }),
 
       // history & session -----------------------------------------------------
+      // Each snapshot remembers the mode its change was made in; undo/redo switch to that mode
+      // so the change is visible.
       undo: () =>
         set((s) => {
           if (!s.past.length) return {};
           resetHistoryCoalescing();
           const prev = s.past[s.past.length - 1];
-          return { ...prev, past: s.past.slice(0, -1), future: [snapshot(s), ...s.future].slice(0, HISTORY_LIMIT) };
+          const mode = prev.mode ?? s.mode;
+          return {
+            themes: prev.themes,
+            radius: prev.radius,
+            fontPairId: prev.fontPairId,
+            mode,
+            past: s.past.slice(0, -1),
+            future: [snapshot(s, mode), ...s.future].slice(0, HISTORY_LIMIT),
+          };
         }),
 
       redo: () =>
@@ -549,23 +648,30 @@ export const useStore = create<Store>()(
           if (!s.future.length) return {};
           resetHistoryCoalescing();
           const [next, ...rest] = s.future;
-          return { ...next, past: [...s.past, snapshot(s)].slice(-HISTORY_LIMIT), future: rest };
+          const mode = next.mode ?? s.mode;
+          return {
+            themes: next.themes,
+            radius: next.radius,
+            fontPairId: next.fontPairId,
+            mode,
+            past: [...s.past, snapshot(s, mode)].slice(-HISTORY_LIMIT),
+            future: rest,
+          };
         }),
 
-      // Reset restores the design (themes, radius, font) and project name only. Custom palettes,
-      // notes and reference links are deliberately kept: they are user-authored content that is
-      // expensive to recreate, whereas the design is cheap to regenerate. Undoable.
+      // Reset restores the design only (themes, radius, font) and is undoable. The project name,
+      // custom palettes, notes and reference links are deliberately kept: they are user-authored
+      // content outside the undo history, so resetting them could not be undone.
       reset: () =>
         set((s) => ({
           ...historyFor(s, null),
           ...defaultDesign(),
-          projectName: 'Untitled project',
           selectedElement: null,
           selectedRole: null,
         })),
 
       exportSession: () =>
-        JSON.stringify({ app: 'palette-studio', version: STORE_VERSION, exportedAt: new Date().toISOString(), ...pickPersisted(get()) }, null, 2),
+        JSON.stringify({ app: 'palette-studio', version: SESSION_VERSION, exportedAt: new Date().toISOString(), ...pickPersisted(get()) }, null, 2),
 
       importSession: (json) => {
         let data: unknown;
@@ -575,12 +681,15 @@ export const useStore = create<Store>()(
           return { ok: false, error: 'Not valid JSON.' };
         }
         if (!isRecord(data) || data.app !== 'palette-studio') return { ok: false, error: 'This is not a Palette Studio session file.' };
-        if (data.version !== STORE_VERSION) return { ok: false, error: `Unsupported session version: ${String(data.version)}.` };
+        const version = data.version;
+        if (typeof version !== 'number' || version < 1 || version > SESSION_VERSION) {
+          return { ok: false, error: `Unsupported session version: ${String(version)}.` };
+        }
         const themes = isRecord(data.themes) ? data.themes : null;
-        if (!themes || !parseTheme(themes.light) || !parseTheme(themes.dark)) {
+        if (!themes || !parseTheme(themes.light, 'light') || !parseTheme(themes.dark, 'dark')) {
           return { ok: false, error: 'Session file has missing or invalid colours.' };
         }
-        const next = sanitizePersisted(data);
+        const next = sanitizePersisted(upgradeRaw(data, version));
         set((s) => ({ ...historyFor(s, null), ...next, selectedElement: null, selectedRole: null, hoveredElement: null }));
         return { ok: true };
       },
@@ -594,10 +703,10 @@ export const useStore = create<Store>()(
     {
       name: STORAGE_KEY,
       version: STORE_VERSION,
-      storage: createJSONStorage(safeStorage),
+      storage: createJSONStorage(() => persistStorage),
       partialize: (s) => pickPersisted(s),
-      // Unknown/older versions: keep whatever validates, default the rest.
-      migrate: (persisted) => sanitizePersisted(persisted),
+      // Older/unknown versions: upgrade what we know, keep whatever validates, default the rest.
+      migrate: (persisted, version) => sanitizePersisted(upgradeRaw(persisted, version)),
       merge: (persisted, current) => (isRecord(persisted) ? { ...current, ...sanitizePersisted(persisted) } : current),
     },
   ),

@@ -28,3 +28,12 @@ describe('domainOf / faviconUrl', () => {
     expect(faviconUrl('https://www.stripe.com/x')).toBe('https://www.google.com/s2/favicons?domain=stripe.com&sz=32');
   });
 });
+
+describe('validateUrl host:port without scheme', () => {
+  it('treats host:port as a host, not a scheme', () => {
+    expect(validateUrl('localhost:3000')).toEqual({ ok: true, url: 'https://localhost:3000/' });
+    expect(validateUrl('example.com:8080/x')).toEqual({ ok: true, url: 'https://example.com:8080/x' });
+    expect(validateUrl('javascript:1').ok).toBe(false);
+    expect(validateUrl('mailto:a@b.com').ok).toBe(false);
+  });
+});

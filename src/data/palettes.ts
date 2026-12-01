@@ -16,13 +16,14 @@ const builtIn = (id: string, name: string, light: RoleTuple, dark: RoleTuple): P
 });
 
 // Shared status colours (tuned for white-ish and near-black surfaces respectively).
-const S_LIGHT = ['#15803d', '#b45309', '#b91c1c', '#1d4ed8'] as const;
+const S_LIGHT = ['#137337', '#9f4a07', '#b91c1c', '#1d4ed8'] as const;
 const S_DARK = ['#4ade80', '#fbbf24', '#f87171', '#60a5fa'] as const;
 
 /**
  * Built-in palettes. Every one satisfies the registry's contrast pairs in both modes
- * (see palettes.test.ts): text/muted/primary on background & surface ≥ 4.5, surface text on
- * primary & secondary buttons ≥ 4.5, accent icons ≥ 3, status text ≥ 4.5, footer pairs ≥ 4.5.
+ * (see palettes.test.ts), using each mode's default links: text/muted/primary on background & surface ≥ 4.5, surface text on
+ * primary & secondary buttons ≥ 4.5, accent icons ≥ 3, status text ≥ 4.5 on the surface and on its
+ * own 14% alert tint, footer pairs ≥ 4.5.
  */
 export const BUILT_IN_PALETTES: Palette[] = [
   builtIn(
@@ -40,8 +41,8 @@ export const BUILT_IN_PALETTES: Palette[] = [
   builtIn(
     'nordic',
     'Nordic',
-    ['#3b6a8f', '#4c566a', '#b4637a', '#f3f5f8', '#ffffff', '#2e3440', '#4c566a', '#d8dee9', '#3f7a4a', '#a0681b', '#a6343e', '#3b6a8f'],
-    ['#88c0d0', '#d8dee9', '#d08770', '#1f232b', '#2e3440', '#eceff4', '#aeb7c7', '#3b4252', '#a3be8c', '#ebcb8b', '#e58b93', '#81a1c1'],
+    ['#3b6a8f', '#4c566a', '#b4637a', '#f3f5f8', '#ffffff', '#2e3440', '#4c566a', '#d8dee9', '#3a7245', '#8c5a17', '#a6343e', '#3b6a8f'],
+    ['#88c0d0', '#d8dee9', '#d08770', '#1f232b', '#2e3440', '#eceff4', '#aeb7c7', '#3b4252', '#a3be8c', '#ebcb8b', '#eba2a8', '#9fb8d0'],
   ),
   builtIn(
     'sunset',
@@ -52,7 +53,7 @@ export const BUILT_IN_PALETTES: Palette[] = [
   builtIn(
     'forest',
     'Forest',
-    ['#2f6b3a', '#5b4a2e', '#b7791f', '#f5f7f2', '#ffffff', '#1c2a1f', '#4f5e51', '#dbe3d6', '#2f6b3a', '#a16207', '#b42318', '#2563eb'],
+    ['#2f6b3a', '#5b4a2e', '#b7791f', '#f5f7f2', '#ffffff', '#1c2a1f', '#4f5e51', '#dbe3d6', '#2f6b3a', '#925907', '#b42318', '#1d4ed8'],
     ['#7cc58a', '#d6c49a', '#e0b252', '#0e1510', '#162019', '#e6efe5', '#a2b3a4', '#263329', '#86efac', '#facc15', '#fca5a5', '#93c5fd'],
   ),
   builtIn(
@@ -76,7 +77,7 @@ export const BUILT_IN_PALETTES: Palette[] = [
   builtIn(
     'earthy',
     'Earthy',
-    ['#9a3412', '#57534e', '#a16207', '#faf6f0', '#fffdf9', '#292018', '#6a5d50', '#e7ddd0', '#3f6b2a', '#a16207', '#b42318', '#1d5c8c'],
+    ['#9a3412', '#57534e', '#a16207', '#faf6f0', '#fffdf9', '#292018', '#6a5d50', '#e7ddd0', '#3f6b2a', '#925907', '#b42318', '#1d5c8c'],
     ['#e3a27f', '#d6cfc6', '#d4a54a', '#16120e', '#201a15', '#f2ebe2', '#b5a898', '#3a3028', '#9ccc7a', '#e7c15a', '#f19c8b', '#8ab8e0'],
   ),
   builtIn(

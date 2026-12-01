@@ -2,15 +2,18 @@ import type { ReactNode } from 'react';
 
 /**
  * Minimal, safe Markdown renderer: headings, paragraphs, bold, italics,
- * inline code, unordered/ordered lists and http(s) links. Builds React
- * elements directly — user text is never injected as HTML.
+ * inline code, fenced code blocks, unordered/ordered lists and http(s) links.
+ * Builds React elements directly — user text is never injected as HTML.
  */
 const SAFE_URL = /^(https?:\/\/|mailto:)/i;
 
+// code | link (URL may hold one level of balanced parens, e.g. wiki/Foo_(bar)) | bold | italic
+const INLINE =
+  /(`[^`]+`)|(\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\))|(\*\*([^*]+)\*\*|__([^_]+)__)|(\*([^*]+)\*|_([^_]+)_)/g;
+
 function inline(text: string, keyBase: string): ReactNode[] {
   const out: ReactNode[] = [];
-  // order matters: code, link, bold, italic
-  const re = /(`[^`]+`)|(\[([^\]]+)\]\(([^)\s]+)\))|(\*\*([^*]+)\*\*|__([^_]+)__)|(\*([^*]+)\*|_([^_]+)_)/g;
+  const re = new RegExp(INLINE.source, 'g');
   let last = 0;
   let m: RegExpExecArray | null;
   let i = 0;
@@ -26,7 +29,7 @@ function inline(text: string, keyBase: string): ReactNode[] {
             {inline(m[3], k)}
           </a>
         ) : (
-          m[3]
+          <span key={k}>{inline(m[3], k)}</span>
         ),
       );
     } else if (m[5]) out.push(<strong key={k}>{inline(m[6] ?? m[7], k)}</strong>);
@@ -37,11 +40,14 @@ function inline(text: string, keyBase: string): ReactNode[] {
   return out;
 }
 
+const FENCE = /^\s*(```|~~~)\s*([\w+-]*)/;
+
 export function Markdown({ source }: { source: string }) {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
   let para: string[] = [];
   let list: { ordered: boolean; items: string[] } | null = null;
+  let code: { fence: string; lang: string; lines: string[] } | null = null;
 
   const flushPara = () => {
     if (para.length) {
@@ -58,8 +64,31 @@ export function Markdown({ source }: { source: string }) {
       list = null;
     }
   };
+  const flushCode = () => {
+    if (code) {
+      const k = `c${blocks.length}`;
+      blocks.push(
+        <pre key={k} className="md-code" data-lang={code.lang || undefined}>
+          <code>{code.lines.join('\n')}</code>
+        </pre>,
+      );
+      code = null;
+    }
+  };
 
   for (const raw of lines) {
+    const fence = FENCE.exec(raw);
+    if (code) {
+      if (fence && fence[1] === code.fence) flushCode();
+      else code.lines.push(raw);
+      continue;
+    }
+    if (fence) {
+      flushPara();
+      flushList();
+      code = { fence: fence[1], lang: fence[2], lines: [] };
+      continue;
+    }
     const line = raw.trimEnd();
     const h = /^(#{1,6})\s+(.*)$/.exec(line);
     const ul = /^\s*[-*+]\s+(.*)$/.exec(line);
@@ -87,6 +116,7 @@ export function Markdown({ source }: { source: string }) {
   }
   flushPara();
   flushList();
+  flushCode(); // an unclosed fence runs to the end
 
   return <div className="md">{blocks.length ? blocks : <p className="muted">Nothing to preview yet.</p>}</div>;
 }

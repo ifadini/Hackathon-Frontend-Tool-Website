@@ -3,10 +3,11 @@
 .site {
   --r: var(--ps-radius, 8px);
   --r-lg: calc(var(--ps-radius, 8px) + 4px);
-  --shadow-sm: 0 1px 2px color-mix(in srgb, var(--el-shadow) 10%, transparent),
-    0 6px 20px color-mix(in srgb, var(--el-shadow) 10%, transparent);
-  --shadow-lg: 0 2px 6px color-mix(in srgb, var(--el-shadow) 10%, transparent),
-    0 30px 60px -12px color-mix(in srgb, var(--el-shadow) 28%, transparent);
+  /* opacities come from SHADOW_OPACITY (lib/theme) so the export describes the same shadows */
+  --shadow-sm: 0 1px 2px color-mix(in srgb, var(--el-shadow) var(--ps-shadow-sm, 10%), transparent),
+    0 6px 20px color-mix(in srgb, var(--el-shadow) var(--ps-shadow-sm, 10%), transparent);
+  --shadow-lg: 0 2px 6px color-mix(in srgb, var(--el-shadow) var(--ps-shadow-sm, 10%), transparent),
+    0 30px 60px -12px color-mix(in srgb, var(--el-shadow) var(--ps-shadow-lg, 28%), transparent);
   font-family: var(--ps-font-body, 'Inter', system-ui, sans-serif);
   font-size: 16px;
   line-height: 1.6;
@@ -499,8 +500,8 @@
   padding: 16px 18px;
   border-radius: var(--r);
   color: var(--tint);
-  background: color-mix(in srgb, var(--tint) 13%, var(--el-surface-bg));
-  border: 1px solid var(--tint);
+  background: color-mix(in srgb, var(--tint) 14%, var(--el-surface-bg)); /* ALERT_TINT */
+  border: 1px solid color-mix(in srgb, var(--tint) 35%, var(--el-surface-bg)); /* ALERT_BORDER_TINT */
 }
 .s-alert svg {
   flex: none;
@@ -666,12 +667,4 @@
   flex-direction: column;
   gap: 12px;
   align-items: flex-start;
-}
-
-/* Dark mode: shadow tint is usually a light colour, so keep it subtle */
-.site[data-mode='dark'] {
-  --shadow-sm: 0 1px 2px color-mix(in srgb, var(--el-shadow) 5%, transparent),
-    0 6px 20px color-mix(in srgb, var(--el-shadow) 4%, transparent);
-  --shadow-lg: 0 2px 6px color-mix(in srgb, var(--el-shadow) 5%, transparent),
-    0 30px 60px -12px color-mix(in srgb, var(--el-shadow) 9%, transparent);
 }

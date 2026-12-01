@@ -40,6 +40,8 @@ export interface ElementDef {
   group: ElementGroup;
   kind: ElementKind;
   defaultRole: RoleId; // role it links to by default
+  /** Optional different default role in dark mode (e.g. footer). */
+  darkDefaultRole?: RoleId;
   /** For text/icon elements: the element it sits on, for contrast checks. */
   contrastAgainst?: string;
 }
@@ -92,6 +94,8 @@ export interface FontPair {
 
 /** The part of state that undo/redo tracks. */
 export interface DesignSnapshot {
+  /** Mode the change was made in; undo/redo switches to it so the change is visible. */
+  mode?: Mode;
   themes: Record<Mode, ThemeColors>;
   radius: number; // px, 0–24
   fontPairId: string;
@@ -122,9 +126,12 @@ export interface AppActions {
   selectRole(role: RoleId | null): void;
   hoverElement(id: string | null): void;
   // editing (all push to undo history; rapid drags should be coalesced)
-  setElementColor(id: string, hex: Hex): void; // unlinks the element from its role
+  /** Unlinks the element from its role. opts.skipRecent: don't push to recents (live picker drags). */
+  setElementColor(id: string, hex: Hex, opts?: EditOpts): void;
   linkElement(id: string, role: RoleId | null): void;
-  setRoleColor(role: RoleId, hex: Hex): void;
+  setRoleColor(role: RoleId, hex: Hex, opts?: EditOpts): void;
+  /** Re-link every element to its default role in the active mode (one undo step). */
+  relinkAll(): void;
   setHeroGradient(to: Hex | null): void;
   setRadius(px: number): void;
   setFontPair(id: string): void;
@@ -132,7 +139,8 @@ export interface AppActions {
   randomize(): void; // respects locks + harmony, enforces AA
   setHarmony(h: Harmony): void;
   toggleLock(role: RoleId): void;
-  applyPalette(id: string): void;
+  /** keepOverrides=false (default) relinks all elements to roles so the palette fully applies. */
+  applyPalette(id: string, opts?: { keepOverrides?: boolean }): void;
   saveCurrentAsPalette(name: string): void;
   updatePalette(id: string, patch: Partial<Omit<Palette, 'id' | 'builtIn'>>): void;
   duplicatePalette(id: string): void;
@@ -141,7 +149,10 @@ export interface AppActions {
   importPalettes(json: string): { ok: boolean; error?: string; count?: number };
   createPaletteFromHexList(name: string, text: string): { ok: boolean; error?: string };
   // contrast
+  /** Fixes one pair. Linked elements: adjust the ROLE (respecting all its users) when possible, else unlink. */
   fixContrast(elementId: string): void;
+  /** Fixes every issue in the active mode as ONE undo step. Returns how many issues remain. */
+  fixAllContrast(): number;
   // view
   setMode(m: Mode): void;
   setDevice(d: Device): void;
@@ -160,6 +171,10 @@ export interface AppActions {
   exportSession(): string; // JSON
   importSession(json: string): { ok: boolean; error?: string };
   pushRecent(hex: Hex): void;
+}
+
+export interface EditOpts {
+  skipRecent?: boolean;
 }
 
 export type Store = AppState & AppActions;

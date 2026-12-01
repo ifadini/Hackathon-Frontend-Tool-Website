@@ -74,8 +74,7 @@ export function PaletteCard({ palette, mode, onApply, onFavorite, onEdit, onDupl
           type="button"
           className="icon-btn icon-btn-sm"
           aria-label={`Edit ${palette.name}`}
-          title={palette.builtIn ? 'Built-in palettes can’t be edited — duplicate it first' : 'Edit'}
-          disabled={palette.builtIn}
+          title={palette.builtIn ? 'Edit a copy (built-in palettes stay unchanged)' : 'Edit'}
           onClick={onEdit}
         >
           <Pencil size={14} />

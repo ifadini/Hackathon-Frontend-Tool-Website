@@ -9,7 +9,11 @@ export function validateUrl(input: string): UrlResult {
   if (!raw) return { ok: false, error: 'Please enter a URL.' };
   if (/\s/.test(raw)) return { ok: false, error: 'URLs cannot contain spaces.' };
 
-  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(raw);
+  // "host:port" (localhost:3000, example.com:8080/x) is not a scheme; "javascript:…", "data:…",
+  // "ftp://…" are.
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):(.*)$/i.exec(raw);
+  const looksLikePort = !!schemeMatch && /^\d+([/?#]|$)/.test(schemeMatch[2]);
+  const hasScheme = !!schemeMatch && !looksLikePort;
   if (hasScheme && !/^https?:\/\//i.test(raw)) {
     return { ok: false, error: 'Only http:// and https:// links are allowed.' };
   }

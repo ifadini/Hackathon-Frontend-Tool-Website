@@ -7,11 +7,13 @@ import { ExportModal } from './components/ExportModal';
 import { Toasts } from './components/Toasts';
 import { Preview } from './preview/Preview';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
+import { useNarrowDefaults } from './hooks/useNarrowDefaults';
 import { useUi } from './hooks/useUi';
 import { useStore } from './state/store';
 
 export default function App() {
   useKeyboardShortcuts();
+  useNarrowDefaults();
   const leftOpen = useUi((s) => s.leftOpen);
   const rightOpen = useUi((s) => s.rightOpen);
   const setLeftOpen = useUi((s) => s.setLeftOpen);

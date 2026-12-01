@@ -1,4 +1,4 @@
-import type { ElementDef } from '../state/types';
+import type { ElementDef, Mode, RoleId } from '../state/types';
 
 // Every recolourable element in the preview. Order = display order in the left panel.
 export const ELEMENTS: ElementDef[] = [
@@ -6,7 +6,7 @@ export const ELEMENTS: ElementDef[] = [
   { id: 'page.bg', label: 'Page background', group: 'Global', kind: 'background', defaultRole: 'background' },
   { id: 'surface.bg', label: 'Surface', group: 'Global', kind: 'background', defaultRole: 'surface' },
   { id: 'divider', label: 'Border / divider', group: 'Global', kind: 'border', defaultRole: 'border' },
-  { id: 'shadow', label: 'Shadow tint', group: 'Global', kind: 'fill', defaultRole: 'text' },
+  { id: 'shadow', label: 'Shadow tint', group: 'Global', kind: 'fill', defaultRole: 'text', darkDefaultRole: 'background' },
 
   // Navbar
   { id: 'navbar.bg', label: 'Navbar background', group: 'Navbar', kind: 'background', defaultRole: 'surface' },
@@ -61,10 +61,10 @@ export const ELEMENTS: ElementDef[] = [
   { id: 'alert.info', label: 'Info alert', group: 'Alerts', kind: 'fill', defaultRole: 'info' },
 
   // Footer
-  { id: 'footer.bg', label: 'Footer background', group: 'Footer', kind: 'background', defaultRole: 'text' },
-  { id: 'footer.text', label: 'Footer text', group: 'Footer', kind: 'text', defaultRole: 'border', contrastAgainst: 'footer.bg' },
-  { id: 'footer.link', label: 'Footer links', group: 'Footer', kind: 'text', defaultRole: 'surface', contrastAgainst: 'footer.bg' },
-  { id: 'footer.divider', label: 'Footer divider', group: 'Footer', kind: 'border', defaultRole: 'muted' },
+  { id: 'footer.bg', label: 'Footer background', group: 'Footer', kind: 'background', defaultRole: 'text', darkDefaultRole: 'surface' },
+  { id: 'footer.text', label: 'Footer text', group: 'Footer', kind: 'text', defaultRole: 'border', darkDefaultRole: 'muted', contrastAgainst: 'footer.bg' },
+  { id: 'footer.link', label: 'Footer links', group: 'Footer', kind: 'text', defaultRole: 'surface', darkDefaultRole: 'text', contrastAgainst: 'footer.bg' },
+  { id: 'footer.divider', label: 'Footer divider', group: 'Footer', kind: 'border', defaultRole: 'muted', darkDefaultRole: 'border' },
 ];
 
 export const ELEMENT_BY_ID: Record<string, ElementDef> = Object.fromEntries(
@@ -84,3 +84,7 @@ export const ELEMENT_GROUPS = [
 
 /** CSS custom property name used by the preview for an element. */
 export const cssVar = (id: string) => `--el-${id.replace(/\./g, '-')}`;
+
+/** Default role of an element in a mode (dark mode may differ, e.g. footer, shadow). */
+export const defaultRoleOf = (def: ElementDef, mode: Mode): RoleId =>
+  mode === 'dark' && def.darkDefaultRole ? def.darkDefaultRole : def.defaultRole;

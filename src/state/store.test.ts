@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BUILT_IN_PALETTES } from '../data/palettes';
-import { contrastIssues } from '../lib/theme';
+import { contrastIssues, defaultTheme, resolveAll } from '../lib/theme';
 import { contrastRatio } from '../lib/color';
-import { defaultPersisted, resetHistoryCoalescing, sanitizePersisted, useStore } from './store';
+import { defaultPersisted, resetHistoryCoalescing, sanitizePersisted, throttledStorage, useStore } from './store';
 
 const s = () => useStore.getState();
 const last = () => s().palettes[s().palettes.length - 1];
@@ -112,12 +112,18 @@ describe('generation & palettes', () => {
     }
   });
 
-  it('applyPalette keeps element overrides', () => {
+  it('applyPalette relinks by default, keepOverrides keeps them', () => {
     s().setElementColor('footer.bg', '#000001');
     step();
     s().applyPalette(BUILT_IN_PALETTES[3].id);
     expect(s().themes.dark.roles).toEqual(BUILT_IN_PALETTES[3].dark);
-    expect(s().themes.light.elements['footer.bg'].value).toBe('#000001');
+    expect(s().themes.light.elements['footer.bg'].role).toBe('text');
+    expect(s().themes.dark.elements['footer.bg'].role).toBe('surface');
+    step();
+    s().setElementColor('footer.bg', '#000001');
+    step();
+    s().applyPalette(BUILT_IN_PALETTES[4].id, { keepOverrides: true });
+    expect(s().themes.light.elements['footer.bg']).toEqual({ role: null, value: '#000001' });
   });
 
   it('save / duplicate / update / delete / favourite', () => {
@@ -148,23 +154,59 @@ describe('generation & palettes', () => {
     expect(s().importPalettes(JSON.stringify([{ name: 'x', light: { primary: 'zzz' } }])).ok).toBe(false);
   });
 
-  it('createPaletteFromHexList parses, needs ≥3, fills roles', () => {
-    expect(s().createPaletteFromHexList('Two', '#fff #000').ok).toBe(false);
+  it('createPaletteFromHexList accepts 1+ brand colours and is AA-safe', () => {
+    expect(s().createPaletteFromHexList('None', '  ').ok).toBe(false);
     expect(s().createPaletteFromHexList('Bad', '#fff #000 #xyz').ok).toBe(false);
-    const res = s().createPaletteFromHexList('Trio', '#0f766e, 7c2d12\nca8a04');
+    expect(s().createPaletteFromHexList('One', '#0f766e').ok).toBe(true);
+    expect(last().light.primary).toBe('#0f766e');
+    const res = s().createPaletteFromHexList('Coolors', '#264653, #2a9d8f\n#e9c46a #f4a261;#e76f51');
     expect(res.ok).toBe(true);
     const p = last();
-    expect(p.light.primary).toBe('#0f766e');
-    expect(p.light.secondary).toBe('#7c2d12');
+    expect(contrastIssues(defaultTheme(p.light, 'light'))).toEqual([]);
+    expect(contrastIssues(defaultTheme(p.dark, 'dark'))).toEqual([]);
     expect(contrastRatio(p.dark.text, p.dark.background)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('fixContrast fixes a failing element', () => {
+  it('fixContrast on a linked element adjusts the role and keeps the link', () => {
+    s().setRoleColor('text', '#bbbbbb');
+    step();
+    s().fixContrast('hero.headline');
+    expect(s().themes.light.elements['hero.headline'].role).toBe('text');
+    expect(s().themes.light.roles.text).not.toBe('#bbbbbb');
+    expect(contrastIssues(s().themes.light).map((i) => i.elementId)).not.toContain('hero.headline');
+  });
+
+  it('fixContrast on a custom element keeps it custom and fixes it', () => {
     s().setElementColor('hero.headline', '#eeeeee');
     step();
     s().fixContrast('hero.headline');
     expect(contrastIssues(s().themes.light).map((i) => i.elementId)).not.toContain('hero.headline');
     expect(s().themes.light.elements['hero.headline'].role).toBeNull();
+  });
+
+  it('fixAllContrast is one undo step, returns remaining, and palettes still apply afterwards (B1)', () => {
+    s().setRoleColor('text', '#bbbbbb');
+    step();
+    s().setRoleColor('muted', '#cccccc');
+    step();
+    expect(contrastIssues(s().themes.light).length).toBeGreaterThan(10);
+    const pastBefore = s().past.length;
+    expect(s().fixAllContrast()).toBe(0);
+    expect(s().past.length).toBe(pastBefore + 1);
+    expect(contrastIssues(s().themes.light)).toEqual([]);
+    step();
+    const forest = BUILT_IN_PALETTES.find((p) => p.name === 'Forest')!;
+    s().applyPalette(forest.id);
+    expect(contrastIssues(s().themes.light)).toEqual([]);
+    expect(resolveAll(s().themes.light)['content.text']).toBe(forest.light.text);
+    s().undo();
+    s().undo();
+    expect(s().themes.light.roles.text).toBe('#bbbbbb');
+  });
+
+  it('fixAllContrast with nothing to fix adds no history', () => {
+    expect(s().fixAllContrast()).toBe(0);
+    expect(s().past).toHaveLength(0);
   });
 });
 
@@ -195,18 +237,20 @@ describe('recents, links, notes', () => {
 });
 
 describe('reset & session', () => {
-  it('reset restores design + name but keeps palettes, notes and links', () => {
+  it('reset restores the design but keeps project name, palettes, notes and links', () => {
     s().setProjectName('X');
     s().setNotes('keep me');
     s().addLink('example.com');
     s().saveCurrentAsPalette('Keep');
     s().setRadius(20);
     s().reset();
-    expect(s().projectName).toBe('Untitled project');
+    expect(s().projectName).toBe('X');
     expect(s().radius).toBe(8);
     expect(s().notes).toBe('keep me');
     expect(s().links).toHaveLength(1);
     expect(s().palettes.some((p) => p.name === 'Keep')).toBe(true);
+    s().undo();
+    expect(s().radius).toBe(20);
   });
 
   it('export/import session round-trips', () => {
@@ -216,7 +260,7 @@ describe('reset & session', () => {
     const json = s().exportSession();
     const parsed = JSON.parse(json);
     expect(parsed.app).toBe('palette-studio');
-    expect(parsed.version).toBe(1);
+    expect(parsed.version).toBe(2);
     expect(parsed.past).toBeUndefined();
 
     useStore.setState(defaultPersisted());
@@ -249,5 +293,89 @@ describe('sanitizePersisted', () => {
     expect(out.palettes[0].favorite).toBe(true);
     expect(out.recentColors).toEqual(['#aabbcc']);
     expect(out.themes.light.roles).toEqual(BUILT_IN_PALETTES[0].light);
+  });
+});
+
+describe('round 2: relink, mode-aware undo, recents, versions, storage', () => {
+  it('relinkAll relinks the active mode only, as one undo step', () => {
+    s().setElementColor('navbar.bg', '#123456');
+    step();
+    s().setMode('dark');
+    s().setElementColor('navbar.bg', '#654321');
+    step();
+    const pastBefore = s().past.length;
+    s().relinkAll();
+    expect(s().past.length).toBe(pastBefore + 1);
+    expect(s().themes.dark.elements['navbar.bg'].role).toBe('surface');
+    expect(s().themes.dark.elements['footer.bg'].role).toBe('surface'); // dark default
+    expect(s().themes.light.elements['navbar.bg'].role).toBeNull();
+  });
+
+  it('randomize relinks every element in both modes', () => {
+    s().setElementColor('navbar.bg', '#123456');
+    step();
+    s().randomize();
+    expect(s().themes.light.elements['navbar.bg'].role).toBe('surface');
+    expect(Object.values(s().themes.dark.elements).every((e) => e.role !== null)).toBe(true);
+  });
+
+  it('undo/redo switch to the mode the change was made in (S8)', () => {
+    s().setMode('dark');
+    s().setRoleColor('primary', '#ff0000');
+    step();
+    s().setMode('light');
+    s().undo();
+    expect(s().mode).toBe('dark');
+    expect(s().themes.dark.roles.primary).toBe(BUILT_IN_PALETTES[0].dark.primary);
+    s().setMode('light');
+    s().redo();
+    expect(s().mode).toBe('dark');
+    expect(s().themes.dark.roles.primary).toBe('#ff0000');
+  });
+
+  it('skipRecent does not touch recents', () => {
+    s().setRoleColor('primary', '#123123', { skipRecent: true });
+    s().setElementColor('navbar.bg', '#321321', { skipRecent: true });
+    expect(s().recentColors).toEqual([]);
+    s().setRoleColor('primary', '#123123');
+    expect(s().recentColors).toEqual(['#123123']);
+  });
+
+  it('imports v1 sessions and moves the dark footer/shadow to their dark defaults', () => {
+    const v1 = JSON.parse(s().exportSession());
+    v1.version = 1;
+    for (const id of ['footer.bg', 'footer.text', 'footer.link', 'footer.divider', 'shadow']) {
+      const def = { 'footer.bg': 'text', 'footer.text': 'border', 'footer.link': 'surface', 'footer.divider': 'muted', shadow: 'text' } as Record<string, string>;
+      v1.themes.dark.elements[id] = { role: def[id], value: '#000000' };
+    }
+    expect(s().importSession(JSON.stringify(v1))).toEqual({ ok: true });
+    expect(s().themes.dark.elements['footer.bg'].role).toBe('surface');
+    expect(s().themes.dark.elements['shadow'].role).toBe('background');
+    expect(s().importSession(JSON.stringify({ ...v1, version: 99 })).ok).toBe(false);
+  });
+
+  it('persist migrate upgrades v1 data', async () => {
+    const v1 = { ...defaultPersisted() } as unknown as Record<string, unknown>;
+    const themes = JSON.parse(JSON.stringify(defaultPersisted().themes));
+    themes.dark.elements['footer.bg'] = { role: 'text', value: '#ffffff' };
+    v1.themes = themes;
+    const migrate = useStore.persist.getOptions().migrate!;
+    const out = (await migrate(v1, 1)) as ReturnType<typeof defaultPersisted>;
+    expect(out.themes.dark.elements['footer.bg'].role).toBe('surface');
+  });
+
+  it('throttledStorage batches writes and flushes', () => {
+    const writes: string[] = [];
+    const inner = { getItem: () => null, setItem: (_k: string, v: string) => void writes.push(v), removeItem: () => undefined };
+    const st = throttledStorage(inner, 500);
+    st.setItem('k', 'a');
+    st.setItem('k', 'b');
+    expect(st.getItem('k')).toBe('b');
+    expect(writes).toEqual([]);
+    step(600);
+    expect(writes).toEqual(['b']);
+    st.setItem('k', 'c');
+    st.flush();
+    expect(writes).toEqual(['b', 'c']);
   });
 });

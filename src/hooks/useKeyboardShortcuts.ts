@@ -1,12 +1,19 @@
 import { useEffect } from 'react';
 import { useStore } from '../state/store';
+import { randomizeWithFeedback } from './actions';
 
+const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'email', 'password', 'tel', 'number', '']);
+
+/** Fields with their own native text undo: text-like inputs, textareas, contenteditable. */
 const isTextTarget = (el: EventTarget | null): boolean => {
   if (!(el instanceof HTMLElement)) return false;
-  if (el.isContentEditable) return true;
-  const tag = el.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  if (el.isContentEditable || el instanceof HTMLTextAreaElement) return true;
+  return el instanceof HTMLInputElement && TEXT_INPUT_TYPES.has(el.type);
 };
+
+/** Any form control (Space has native meaning on checkboxes, selects, sliders…). */
+const isFormControl = (el: EventTarget | null): boolean =>
+  el instanceof HTMLElement && (isTextTarget(el) || el instanceof HTMLInputElement || el instanceof HTMLSelectElement);
 
 const isInteractive = (el: EventTarget | null): boolean =>
   el instanceof HTMLElement && !!el.closest('button, a[href], [role="button"], [role="tab"], [role="slider"], summary');
@@ -35,9 +42,9 @@ export function useKeyboardShortcuts() {
       }
 
       if ((e.key === ' ' || e.code === 'Space') && !e.repeat && !mod && !e.altKey && !e.shiftKey) {
-        if (text || isInteractive(e.target) || modalOpen()) return;
+        if (isFormControl(e.target) || isInteractive(e.target) || modalOpen()) return;
         e.preventDefault();
-        useStore.getState().randomize();
+        randomizeWithFeedback();
       }
     };
     window.addEventListener('keydown', onKey);

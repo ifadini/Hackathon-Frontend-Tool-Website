@@ -117,34 +117,66 @@ export function wcagLevel(ratio: number, large = false): WcagLevel {
   return 'Fail';
 }
 
+/**
+ * Non-text contrast (WCAG 1.4.11: icons, borders, focus rings). Only one threshold (3:1) exists,
+ * so there is no AAA: returns 'AA' (pass) or 'Fail'.
+ */
+export const nonTextLevel = (ratio: number): WcagLevel => (ratio >= 3 ? 'AA' : 'Fail');
+
+/** Human label for a ratio: "AA" / "AAA" / "AA Large" / "Fail" for text, "Pass 3:1" / "Fail 3:1" for non-text. */
+export const contrastLabel = (ratio: number, nonText = false): string =>
+  nonText ? (ratio >= 3 ? 'Pass 3:1' : 'Fail 3:1') : wcagLevel(ratio);
+
 export interface ContrastConstraint {
   bg: Hex;
   target: number;
+  /**
+   * When set, the background is the fg colour mixed into `bg` at this amount (0–1), like
+   * CSS `color-mix(in srgb, fg X%, bg)` — used for tinted alerts/badges whose text is the tint.
+   */
+  tint?: number;
 }
 
+/** Effective contrast of `fg` for a constraint (handles tinted backgrounds). */
+export const constraintRatio = (fg: Hex, c: ContrastConstraint): number =>
+  contrastRatio(fg, c.tint ? mix(c.bg, fg, c.tint) : c.bg);
+
 const passesAll = (fg: Hex, constraints: ContrastConstraint[]) =>
-  constraints.every((c) => contrastRatio(fg, c.bg) >= c.target);
+  constraints.every((c) => constraintRatio(fg, c) >= c.target);
+
+/**
+ * Smallest HSL-lightness change of `color` (hue & saturation kept) for which `accept` is true.
+ * Tries darker and lighter at each step and returns the closer passing candidate, or null.
+ */
+export function searchLightness(color: Hex, accept: (candidate: Hex) => boolean, step = 0.25): Hex | null {
+  const start = normalizeHex(color) ?? '#000000';
+  if (accept(start)) return start;
+  const { h, s, l } = hexToHsl(start);
+  for (let d = step; d <= 100; d += step) {
+    if (l - d < 0 && l + d > 100) break;
+    if (l - d >= 0) {
+      const c = hslToHex({ h, s, l: l - d });
+      if (accept(c)) return c;
+    }
+    if (l + d <= 100) {
+      const c = hslToHex({ h, s, l: l + d });
+      if (accept(c)) return c;
+    }
+  }
+  return null;
+}
 
 /**
  * Smallest HSL-lightness change of `fg` (hue & saturation kept) so that it meets every
- * constraint. Tries darker and lighter and returns the closer passing candidate.
- * If nothing passes, returns the candidate with the best worst-case ratio (best effort).
+ * constraint. If nothing passes, returns black or white, whichever has the better worst-case
+ * ratio (best effort).
  */
 export function ensureContrast(fg: Hex, constraints: ContrastConstraint[]): Hex {
   const color = normalizeHex(fg) ?? '#000000';
-  if (constraints.length === 0 || passesAll(color, constraints)) return color;
-  const { h, s, l } = hexToHsl(color);
-  const STEP = 0.25;
-  for (let d = STEP; d <= 100; d += STEP) {
-    const candidates: Hex[] = [];
-    if (l - d >= 0) candidates.push(hslToHex({ h, s, l: l - d }));
-    if (l + d <= 100) candidates.push(hslToHex({ h, s, l: l + d }));
-    const ok = candidates.filter((c) => passesAll(c, constraints));
-    if (ok.length > 0) return ok[0];
-    if (l - d < 0 && l + d > 100) break;
-  }
-  // Impossible: choose black or white, whichever maximises the worst ratio.
-  const worst = (c: Hex) => Math.min(...constraints.map((k) => contrastRatio(c, k.bg) / k.target));
+  if (constraints.length === 0) return color;
+  const found = searchLightness(color, (c) => passesAll(c, constraints));
+  if (found) return found;
+  const worst = (c: Hex) => Math.min(...constraints.map((k) => constraintRatio(c, k) / k.target));
   return worst('#000000') >= worst('#ffffff') ? '#000000' : '#ffffff';
 }
 

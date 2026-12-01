@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ELEMENTS, cssVar } from '../data/elements';
 import { BUILT_IN_PALETTES } from '../data/palettes';
 import { ROLE_IDS } from '../state/types';
-import { buildCss, buildMarkdown, buildTailwind, buildTokensJson, escapeCell, type ExportInput } from './export';
+import { buildCss, buildMarkdown, buildTailwind, buildTokensJson, escapeCell, escapeLinkUrl, sanitizeNotes, type ExportInput } from './export';
 import { defaultTheme } from './theme';
 
 const p = BUILT_IN_PALETTES[0];
@@ -10,7 +10,7 @@ const p = BUILT_IN_PALETTES[0];
 function input(overrides: Partial<ExportInput> = {}): ExportInput {
   return {
     projectName: 'Acme | Shop',
-    themes: { light: defaultTheme(p.light), dark: defaultTheme(p.dark) },
+    themes: { light: defaultTheme(p.light, 'light'), dark: defaultTheme(p.dark, 'dark') },
     mode: 'light',
     radius: 12,
     fontPairId: 'playfair-source',
@@ -72,12 +72,42 @@ describe('buildMarkdown', () => {
     expect(md).toContain('- [Stripe \\[ref\\]](https://stripe.com/): Clean layout | good spacing');
   });
 
-  it('reports accessibility and lists failing pairs', () => {
+  it('reports accessibility: only failing pairs plus a pass summary', () => {
     expect(md).toContain('None — all checked pairs meet WCAG AA');
+    expect(md).toMatch(/\*\*Light mode:\*\* all \d+ checked pairs pass WCAG AA\./);
+    expect(md).not.toContain('| Element | Foreground |'); // no long tables of passing pairs
     const themes = input().themes;
     themes.dark.elements['hero.headline'] = { role: null, value: '#111111' };
     const out = buildMarkdown(input({ themes }), NOW);
-    expect(out).toMatch(/- dark: `hero\.headline` \(`#111111`\) on `hero\.bg`/);
+    expect(out).toMatch(/\*\*Dark mode:\*\* 1 failing, \d+ other pairs pass\./);
+    expect(out).toMatch(/ {2}- `hero\.headline` \(`#111111`\) on Hero background `hero\.bg`/);
+  });
+
+  it('explains alerts and shadows, with the preview opacities', () => {
+    expect(md).toContain('### How these colours are painted');
+    expect(md).toContain('14% into the surface colour');
+    expect(md).toContain('10% / 28% opacity in light mode, 5% / 9% in dark mode');
+    expect(md).toContain('--shadow-lg:');
+    expect(md).toContain('.alert {');
+  });
+
+  it('dark-mode footer and shadow are not near-white', () => {
+    expect(md).toContain(`- Footer background (\`footer.bg\`): \`${p.light.text}\` — linked to role text; dark mode: \`${p.dark.surface}\` (linked to role surface)`);
+    expect(md).toContain(`dark mode: \`${p.dark.background}\` (linked to role background)`);
+  });
+
+  it('notes cannot break the document structure', () => {
+    const out = buildMarkdown(input({ notes: '# Brand\nText\n```js\nconst a = 1;' }), NOW);
+    expect(out).not.toMatch(/^# Brand$/m);
+    expect(out).toContain('### Brand');
+    expect(out).toContain('<!-- BEGIN DESIGNER NOTES -->');
+    expect(out).toContain('<!-- END DESIGNER NOTES -->');
+    // fence count balanced, so following sections stay outside code blocks
+    const fences = out.split('\n').filter((l) => /^\s{0,3}```/.test(l)).length;
+    expect(fences % 2).toBe(0);
+    const notesEnd = out.indexOf('<!-- END DESIGNER NOTES -->');
+    const closing = out.lastIndexOf('```\n', notesEnd);
+    expect(closing).toBeGreaterThan(out.indexOf('const a = 1;'));
   });
 
   it('empty notes/links/project name have placeholders', () => {
@@ -125,10 +155,28 @@ describe('buildTokensJson / buildTailwind', () => {
     expect(t.dark.elements['page.bg']).toBe(p.dark.background);
     expect(t.radius).toBe(12);
   });
-  it('tailwind config references css vars', () => {
+  it('tailwind colours use hex values with light DEFAULT and dark variants', () => {
     const tw = buildTailwind(input());
-    expect(tw).toContain("primary: 'var(--color-primary)'");
-    expect(tw).toContain("DEFAULT: '12px'");
-    expect(tw).toContain("'Playfair Display'");
+    expect(tw).toContain('tailwind.colors.js');
+    expect(tw).toContain('theme.extend.colors');
+    expect(tw).toContain(`primary: { DEFAULT: '${p.light.primary}', dark: '${p.dark.primary}' },`);
+    expect(tw).not.toContain('var(');
+    expect(tw).toMatch(/module\.exports = \{\n {2}primary/);
+  });
+});
+
+describe('sanitizeNotes / escapeLinkUrl', () => {
+  it('demotes headings by two levels (max 6) outside code fences only', () => {
+    expect(sanitizeNotes('# A\n## B\n##### E\nplain # not heading')).toBe('### A\n#### B\n###### E\nplain # not heading');
+    expect(sanitizeNotes('```\n# comment\n```\n# H')).toBe('```\n# comment\n```\n### H');
+  });
+  it('closes an unbalanced fence', () => {
+    expect(sanitizeNotes('```js\nx')).toBe('```js\nx\n```');
+    expect(sanitizeNotes('~~~\nx')).toBe('~~~\nx\n~~~');
+  });
+  it('percent-encodes parentheses and spaces in URLs', () => {
+    expect(escapeLinkUrl('https://en.wikipedia.org/wiki/Foo_(bar)')).toBe('https://en.wikipedia.org/wiki/Foo_%28bar%29');
+    const out = buildMarkdown(input({ links: [{ id: '1', url: 'https://x.com/a(b', label: 'X', note: '' }] }), NOW);
+    expect(out).toContain('- [X](https://x.com/a%28b)');
   });
 });

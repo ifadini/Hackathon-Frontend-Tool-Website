@@ -19,7 +19,8 @@ import type { Device } from '../state/types';
  * The fictional "Lumen" landing page. Pure markup: every colour comes from
  * CSS custom properties set on `.site` by <Preview>. Every recolourable node
  * carries data-el="<element id>". Interactive bits are tabIndex -1 so the
- * mock never steals keyboard focus from the tool.
+ * mock never steals keyboard focus from the tool. data-el-edge names the
+ * element picked when clicking within a few px of a node's edge (its border).
  */
 export function MockSite({ device }: { device: Device }) {
   const compact = device === 'mobile';
@@ -131,7 +132,7 @@ export function MockSite({ device }: { device: Device }) {
             { Icon: Layers, title: 'Linked context', body: 'Every task carries the docs, designs and threads that explain it.' },
             { Icon: ShieldCheck, title: 'Private by default', body: 'Granular sharing and SSO keep the right eyes on the right work.' },
           ].map(({ Icon, title, body }) => (
-            <article key={title} className="s-card" data-el="card.bg">
+            <article key={title} className="s-card" data-el="card.bg" data-el-edge="card.border">
               <div className="s-card-border" data-el="card.border" aria-hidden="true" />
               <div className="s-card-icon" data-el="card.icon">
                 <Icon size={22} />
@@ -191,22 +192,22 @@ export function MockSite({ device }: { device: Device }) {
         <form className="s-form" data-el="surface.bg" onSubmit={(e) => e.preventDefault()}>
           <div className="s-field">
             <label data-el="form.label">Full name</label>
-            <input className="s-input" placeholder="Ada Lovelace" data-el="input.placeholder" tabIndex={-1} readOnly />
+            <input data-el-edge="input.border" className="s-input" placeholder="Ada Lovelace" data-el="input.placeholder" tabIndex={-1} readOnly />
           </div>
           <div className="s-field">
             <label data-el="form.label">Work email</label>
-            <input className="s-input" defaultValue="ada@analytical.io" data-el="input.text" tabIndex={-1} readOnly />
+            <input data-el-edge="input.border" className="s-input" defaultValue="ada@analytical.io" data-el="input.text" tabIndex={-1} readOnly />
             <p className="s-msg s-msg-success" data-el="form.success">
               <CheckCircle2 size={15} /> Looks good!
             </p>
           </div>
           <div className="s-field">
             <label data-el="form.label">Company</label>
-            <input className="s-input is-focused" defaultValue="Analytical Eng" data-el="input.focus" tabIndex={-1} readOnly />
+            <input data-el-edge="input.border" className="s-input is-focused" defaultValue="Analytical Eng" data-el="input.focus" tabIndex={-1} readOnly />
           </div>
           <div className="s-field">
             <label data-el="form.label">Team size</label>
-            <input className="s-input is-invalid" defaultValue="lots" data-el="input.bg" tabIndex={-1} readOnly />
+            <input data-el-edge="input.border" className="s-input is-invalid" defaultValue="lots" data-el="input.bg" tabIndex={-1} readOnly />
             <p className="s-msg s-msg-error" data-el="form.error">
               <XCircle size={15} /> Please enter a number.
             </p>

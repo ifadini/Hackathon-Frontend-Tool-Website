@@ -27,6 +27,22 @@ export function PalettePanel() {
   const [hexList, setHexList] = useState(false);
   const favId = useId();
 
+  /** Built-ins are canonical: editing one duplicates it and opens the copy. */
+  const editPalette = (p: Palette) => {
+    if (!p.builtIn) {
+      setEditing(p);
+      return;
+    }
+    const before = new Set(useStore.getState().palettes.map((x) => x.id));
+    duplicatePalette(p.id);
+    const copy = useStore.getState().palettes.find((x) => !before.has(x.id));
+    if (copy) {
+      setFavOnly(false);
+      setEditing(copy);
+      toast(`Editing a copy of “${p.name}”`, 'info');
+    }
+  };
+
   const shown = useMemo(() => (favOnly ? palettes.filter((p) => p.favorite) : palettes), [palettes, favOnly]);
   const customs = palettes.filter((p) => !p.builtIn);
 
@@ -82,7 +98,7 @@ export function PalettePanel() {
                 toast(`Applied “${p.name}”`, 'success');
               }}
               onFavorite={() => toggleFavorite(p.id)}
-              onEdit={() => setEditing(p)}
+              onEdit={() => editPalette(p)}
               onDuplicate={() => {
                 duplicatePalette(p.id);
                 toast(`Duplicated “${p.name}”`, 'success');

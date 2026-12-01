@@ -1,24 +1,32 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { HexColorPicker } from 'react-colorful';
-import { Lock, LockOpen, X } from 'lucide-react';
+import { Link2, Lock, LockOpen, X } from 'lucide-react';
 import { useStore } from '../state/store';
 import { ELEMENTS, ELEMENT_BY_ID } from '../data/elements';
 import { FONT_PAIRS } from '../data/fonts';
-import { contrastRatio, normalizeHex, wcagLevel } from '../lib/color';
-import { requiredContrast } from '../lib/theme';
-import { ROLE_IDS, type Hex, type RoleId } from '../state/types';
+import { contrastLabel, normalizeHex } from '../lib/color';
+import { contrastPairs } from '../lib/theme';
+import { ROLE_IDS, type EditOpts, type Hex, type RoleId } from '../state/types';
 import { useActiveTheme, useResolvedColors } from '../hooks/useTheme';
 import { ColorEditor } from './ColorEditor';
 import { ColorFields } from './ColorFields';
+import { toast } from '../hooks/useUi';
 
 export const roleLabel = (r: RoleId) => r.charAt(0).toUpperCase() + r.slice(1);
 
-export function ContrastBadge({ ratio, required, large }: { ratio: number; required: number; large?: boolean }) {
-  const level = wcagLevel(ratio, large);
+/**
+ * Ratio + verdict. Text shows its WCAG level (AA/AAA…); non-text (icons, WCAG 1.4.11)
+ * has no AAA, so it shows "Pass/Fail 3:1".
+ */
+export function ContrastBadge({ ratio, required, nonText }: { ratio: number; required: number; nonText?: boolean }) {
   const pass = ratio >= required;
+  const verdict = contrastLabel(ratio, nonText);
   return (
-    <span className={`badge ${pass ? 'badge-pass' : 'badge-fail'}`} title={`Needs ${required}:1`}>
-      {ratio.toFixed(2)}:1 · {level === 'Fail' ? 'Fail' : level}
+    <span
+      className={`badge ${pass ? 'badge-pass' : 'badge-fail'}`}
+      title={nonText ? `Non-text contrast (icons) needs ${required}:1` : `Text needs ${required}:1 for AA`}
+    >
+      {ratio.toFixed(2)}:1 · {verdict}
     </span>
   );
 }
@@ -37,6 +45,7 @@ export function ColorPanel() {
   const locks = useStore((s) => s.locks);
   const toggleLock = useStore((s) => s.toggleLock);
   const mode = useStore((s) => s.mode);
+  const relinkAll = useStore((s) => s.relinkAll);
   const linkId = useId();
   const [editRole, setEditRole] = useState(false);
 
@@ -55,14 +64,17 @@ export function ColorPanel() {
     return count;
   }, [theme]);
 
+  const pairs = useMemo(() => (selected ? contrastPairs(theme).filter((p) => p.elementId === selected) : []), [theme, selected]);
+  const customCount = ELEMENTS.filter((e) => (theme.elements[e.id]?.role ?? null) === null).length;
+
   let hex: Hex | null = null;
-  let onChange: ((h: Hex) => void) | null = null;
+  let onChange: ((h: Hex, opts?: EditOpts) => void) | null = null;
   if (roleTarget) {
     hex = theme.roles[roleTarget];
-    onChange = (h) => setRoleColor(roleTarget, h);
+    onChange = (h, opts) => setRoleColor(roleTarget, h, opts);
   } else if (def) {
     hex = colors[def.id];
-    onChange = (h) => setElementColor(def.id, h);
+    onChange = (h, opts) => setElementColor(def.id, h, opts);
   }
 
   return (
@@ -130,25 +142,46 @@ export function ColorPanel() {
 
       {hex && onChange && <ColorEditor key={roleTarget ?? def?.id} hex={hex} onChange={onChange} />}
 
-      {def?.contrastAgainst && (
+      {pairs.length > 0 && (
         <div className="contrast-line">
           <span className="section-label">Contrast</span>
-          <span className="pair-preview" style={{ background: colors[def.contrastAgainst], color: colors[def.id] }} aria-hidden="true">
-            Aa
-          </span>
-          <span className="muted small">vs {ELEMENT_BY_ID[def.contrastAgainst]?.label ?? def.contrastAgainst}</span>
-          <ContrastBadge
-            ratio={contrastRatio(colors[def.id], colors[def.contrastAgainst])}
-            required={requiredContrast(def)}
-            large={def.kind === 'icon'}
-          />
+          {pairs.map((p) => (
+            <div key={p.key} className="contrast-pair">
+              <span className="pair-preview" style={{ background: p.bg, color: p.fg }} aria-hidden="true">
+                Aa
+              </span>
+              <span className="muted small contrast-pair-label">
+                vs {ELEMENT_BY_ID[p.against]?.label ?? p.against}
+                {p.note ? ` · ${p.note}` : ''}
+              </span>
+              <ContrastBadge ratio={p.ratio} required={p.required} nonText={p.nonText} />
+            </div>
+          ))}
         </div>
       )}
 
       {def?.id === 'hero.bg' && <HeroGradient from={colors['hero.bg']} to={theme.heroGradientTo} onSet={setHeroGradient} />}
 
       <section className="panel-section">
-        <h3 className="section-label">Palette roles · {mode}</h3>
+        <div className="section-head">
+          <h3 className="section-label">Palette roles · {mode}</h3>
+          <button
+            type="button"
+            className="btn btn-sm"
+            title="Link every element back to its default role, so palettes and Random recolour everything again (undoable)"
+            onClick={() => {
+              relinkAll();
+              toast('All elements relinked to their roles', 'success');
+            }}
+          >
+            <Link2 size={13} /> Relink all
+          </button>
+        </div>
+        <p className="muted small">
+          {customCount === 0
+            ? 'Every element follows its role.'
+            : `${customCount} element${customCount === 1 ? ' has' : 's have'} a custom colour and won’t change with palettes or Random.`}
+        </p>
         <ul className="role-grid">
           {ROLE_IDS.map((r) => (
             <li key={r} className={`role-row${selectedRole === r && !def ? ' is-selected' : ''}`}>

@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { Eye } from 'lucide-react';
 import { useStore } from '../state/store';
-import { resolveAll } from '../lib/theme';
+import { resolveAll, SHADOW_OPACITY } from '../lib/theme';
 import { cssVar, ELEMENT_BY_ID } from '../data/elements';
 import { FONT_PAIRS } from '../data/fonts';
 import { useActiveTheme } from '../hooks/useTheme';
@@ -14,6 +14,20 @@ import type { Device } from '../state/types';
 
 const FRAME_WIDTH: Record<Device, number> = { desktop: 1280, tablet: 768, mobile: 375 };
 const STAGE_PAD = 24;
+const EDGE_PX = 6;
+
+/** Nearest [data-el] under the pointer; near a node's edge, its data-el-edge (e.g. card border). */
+function elementAt(e: MouseEvent): string | null {
+  const node = (e.target as Element).closest('[data-el]');
+  if (!node) return null;
+  const edge = node.getAttribute('data-el-edge');
+  if (edge) {
+    const r = node.getBoundingClientRect();
+    const d = Math.min(e.clientX - r.left, r.right - e.clientX, e.clientY - r.top, r.bottom - e.clientY);
+    if (d <= EDGE_PX) return edge;
+  }
+  return node.getAttribute('data-el');
+}
 
 interface Box {
   left: number;
@@ -44,13 +58,15 @@ export function Preview() {
     for (const [id, hex] of Object.entries(colors)) st[cssVar(id)] = hex;
     st['--hero-grad-to'] = shown.heroGradientTo ?? colors['hero.bg'];
     st['--ps-radius'] = `${radius}px`;
+    st['--ps-shadow-sm'] = `${SHADOW_OPACITY[mode].sm}%`;
+    st['--ps-shadow-lg'] = `${SHADOW_OPACITY[mode].lg}%`;
     if (pair) {
       st['--ps-font-heading'] = pair.heading;
       st['--ps-font-body'] = pair.body;
     }
     if (cb !== 'none') st.filter = `url(#ps-cb-${cb})`;
     return st as CSSProperties;
-  }, [colors, shown.heroGradientTo, radius, pair, cb]);
+  }, [colors, shown.heroGradientTo, radius, pair, cb, mode]);
 
   // --- scaling -------------------------------------------------------------
   const stageRef = useRef<HTMLDivElement>(null);
@@ -110,16 +126,15 @@ export function Preview() {
   const onClick = (e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    const target = (e.target as Element).closest('[data-el]');
-    const id = target?.getAttribute('data-el');
+    const id = elementAt(e);
     if (id) {
       lastClickInPreview.current = true;
       selectElement(id);
     }
   };
 
-  const onMouseOver = (e: MouseEvent) => {
-    const id = (e.target as Element).closest('[data-el]')?.getAttribute('data-el') ?? null;
+  const onMouseMove = (e: MouseEvent) => {
+    const id = elementAt(e);
     if (id !== pointerEl) setPointerEl(id);
   };
 
@@ -157,7 +172,7 @@ export function Preview() {
           style={{ width: frameW, transform: scale < 1 ? `scale(${scale})` : undefined }}
           onClickCapture={onClick}
           onSubmitCapture={(e) => e.preventDefault()}
-          onMouseOver={onMouseOver}
+          onMouseMove={onMouseMove}
           onMouseLeave={() => setPointerEl(null)}
         >
           <div className="site" data-device={device} data-mode={mode} style={siteStyle}>

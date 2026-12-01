@@ -3,7 +3,7 @@ import { HexColorPicker } from 'react-colorful';
 import { Pipette } from 'lucide-react';
 import { useStore } from '../state/store';
 import { normalizeHex } from '../lib/color';
-import type { Hex } from '../state/types';
+import type { EditOpts, Hex } from '../state/types';
 import { ColorFields } from './ColorFields';
 
 interface EyeDropperLike {
@@ -17,33 +17,23 @@ declare global {
 
 interface Props {
   hex: Hex;
-  onChange(hex: Hex): void;
+  onChange(hex: Hex, opts?: EditOpts): void;
 }
-
-const RECENT_LIMIT = 12;
 
 /** Picker + HEX/RGB/HSL fields + eyedropper + recent colours. */
 export function ColorEditor({ hex, onChange }: Props) {
   const recent = useStore((s) => s.recentColors);
   const pushRecent = useStore((s) => s.pushRecent);
-  // While dragging the picker the store records every intermediate value as "recent";
-  // remember the list from before the drag and collapse it to the final colour on release.
-  const beforeDrag = useRef<Hex[] | null>(null);
+  // Live picker drags skip "recent colours"; the final colour is pushed once on release.
+  const dragging = useRef(false);
   const latest = useRef(hex);
   latest.current = hex;
   const hasEyeDropper = typeof window !== 'undefined' && typeof window.EyeDropper === 'function';
 
   const endDrag = () => {
-    const before = beforeDrag.current;
-    if (!before) return;
-    beforeDrag.current = null;
-    const final = latest.current;
-    useStore.setState({ recentColors: [final, ...before.filter((c) => c !== final)].slice(0, RECENT_LIMIT) });
-  };
-
-  const commit = (h: Hex) => {
-    onChange(h);
-    pushRecent(h);
+    if (!dragging.current) return;
+    dragging.current = false;
+    pushRecent(latest.current);
   };
 
   const pick = async () => {
@@ -51,7 +41,7 @@ export function ColorEditor({ hex, onChange }: Props) {
     try {
       const res = await new window.EyeDropper().open();
       const n = normalizeHex(res.sRGBHex);
-      if (n) commit(n);
+      if (n) onChange(n);
     } catch {
       /* user cancelled */
     }
@@ -65,18 +55,18 @@ export function ColorEditor({ hex, onChange }: Props) {
           onChange={(h) => {
             const n = normalizeHex(h);
             if (!n) return;
-            if (!beforeDrag.current) {
-              beforeDrag.current = useStore.getState().recentColors;
+            if (!dragging.current) {
+              dragging.current = true;
               // release may happen outside the picker
               window.addEventListener('pointerup', () => window.setTimeout(endDrag, 0), { once: true });
             }
             latest.current = n;
-            onChange(n);
+            onChange(n, { skipRecent: true });
           }}
         />
       </div>
       <div className="color-editor-row">
-        <ColorFields hex={hex} onCommit={commit} />
+        <ColorFields hex={hex} onCommit={(h) => onChange(h)} />
         <button
           type="button"
           className="icon-btn eyedropper"

@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
-import { ArrowDown, ArrowUp, Check, ExternalLink, Link as LinkIcon, Pencil, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ExternalLink, Pencil, Trash2, X } from 'lucide-react';
 import { useStore } from '../state/store';
-import { domainOf, faviconUrl } from '../lib/links';
+import { domainOf, validateUrl } from '../lib/links';
 import type { RefLink } from '../state/types';
 import { toast } from '../hooks/useUi';
 
@@ -81,10 +81,21 @@ export function LinksList() {
   );
 }
 
-function Favicon({ url }: { url: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return <LinkIcon size={16} className="favicon" aria-hidden="true" />;
-  return <img className="favicon" src={faviconUrl(url)} alt="" width={16} height={16} loading="lazy" onError={() => setFailed(true)} />;
+/**
+ * Letter avatar instead of a remote favicon: third-party favicon services answer
+ * unknown domains with HTTP 404, which shows up as console errors.
+ */
+function SiteAvatar({ domain }: { domain: string }) {
+  const letter = (domain.replace(/^www./, '')[0] ?? '?').toUpperCase();
+  // stable neutral shade per domain (tool chrome stays grey)
+  let h = 0;
+  for (const ch of domain) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const shade = 42 + (h % 4) * 6;
+  return (
+    <span className="site-avatar" style={{ background: `hsl(220 6% ${shade}%)` }} aria-hidden="true">
+      {letter}
+    </span>
+  );
 }
 
 function LinkRow({ link, first, last }: { link: RefLink; first: boolean; last: boolean }) {
@@ -92,28 +103,53 @@ function LinkRow({ link, first, last }: { link: RefLink; first: boolean; last: b
   const removeLink = useStore((s) => s.removeLink);
   const moveLink = useStore((s) => s.moveLink);
   const [editing, setEditing] = useState(false);
+  const [url, setUrl] = useState(link.url);
   const [label, setLabel] = useState(link.label);
   const [note, setNote] = useState(link.note);
+  const [error, setError] = useState('');
   const domain = domainOf(link.url);
   const title = link.label || domain;
 
   if (editing) {
     const save = (e?: FormEvent) => {
       e?.preventDefault();
-      updateLink(link.id, { label: label.trim(), note: note.trim() });
+      const res = validateUrl(url);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      updateLink(link.id, { url: res.url, label: label.trim(), note: note.trim() });
       setEditing(false);
     };
     return (
       <li className="link-item is-editing">
         <form className="link-edit" onSubmit={save} onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setEditing(false))}>
-          <input className="input input-sm" aria-label="Label" placeholder={domain} value={label} onChange={(e) => setLabel(e.target.value)} autoFocus />
-          <input className="input input-sm" aria-label="Note" placeholder="Note" value={note} onChange={(e) => setNote(e.target.value)} />
-          <button type="submit" className="icon-btn icon-btn-sm" aria-label="Save link">
-            <Check size={14} />
-          </button>
-          <button type="button" className="icon-btn icon-btn-sm" aria-label="Cancel editing" onClick={() => setEditing(false)}>
-            <X size={14} />
-          </button>
+          <input
+            className="input input-sm link-edit-url"
+            aria-label="URL"
+            value={url}
+            aria-invalid={!!error}
+            onChange={(e) => {
+              setUrl(e.target.value);
+              setError('');
+            }}
+            autoFocus
+          />
+          <div className="link-edit-row">
+            <input className="input input-sm" aria-label="Label" placeholder={domain} value={label} onChange={(e) => setLabel(e.target.value)} />
+            <input className="input input-sm" aria-label="Note" placeholder="Note" value={note} onChange={(e) => setNote(e.target.value)} />
+            <button type="submit" className="icon-btn icon-btn-sm" aria-label="Save link">
+              <Check size={14} />
+            </button>
+            <button type="button" className="icon-btn icon-btn-sm" aria-label="Cancel editing" onClick={() => setEditing(false)}>
+              <X size={14} />
+            </button>
+          </div>
+          {error && (
+            <p className="field-error" role="alert">
+              {error}
+            </p>
+          )}
         </form>
       </li>
     );
@@ -121,7 +157,7 @@ function LinkRow({ link, first, last }: { link: RefLink; first: boolean; last: b
 
   return (
     <li className="link-item">
-      <Favicon url={link.url} />
+      <SiteAvatar domain={domain} />
       <div className="link-text">
         <a href={link.url} target="_blank" rel="noopener noreferrer" className="link-title">
           {title}
@@ -136,8 +172,10 @@ function LinkRow({ link, first, last }: { link: RefLink; first: boolean; last: b
           className="icon-btn icon-btn-sm"
           aria-label={`Edit ${title}`}
           onClick={() => {
+            setUrl(link.url);
             setLabel(link.label);
             setNote(link.note);
+            setError('');
             setEditing(true);
           }}
         >

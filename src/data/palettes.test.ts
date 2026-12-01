@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ROLE_IDS } from '../state/types';
-import { contrastRatio, isValidHex, normalizeHex } from '../lib/color';
+import { isValidHex, normalizeHex } from '../lib/color';
 import { allRolePairs } from '../lib/harmony';
-import { contrastIssues, defaultTheme } from '../lib/theme';
+import { contrastIssues, defaultTheme, rolePairRatio } from '../lib/theme';
 import { BUILT_IN_PALETTES } from './palettes';
 
 describe('built-in palettes', () => {
@@ -25,12 +25,12 @@ describe('built-in palettes', () => {
         });
 
         it('has no element contrast issues with default links', () => {
-          expect(contrastIssues(defaultTheme(roles))).toEqual([]);
+          expect(contrastIssues(defaultTheme(roles, mode))).toEqual([]);
         });
 
         it('meets every role-pair requirement', () => {
-          for (const pair of allRolePairs()) {
-            const ratio = contrastRatio(roles[pair.fg], roles[pair.bg]);
+          for (const pair of allRolePairs(mode)) {
+            const ratio = rolePairRatio(roles, pair);
             expect(ratio, `${pair.fg} vs ${pair.bg}`).toBeGreaterThanOrEqual(pair.target);
           }
         });
