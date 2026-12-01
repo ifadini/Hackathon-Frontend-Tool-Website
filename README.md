@@ -2,6 +2,8 @@
 
 Find the colour scheme for a new website by seeing it on a real-looking site and then handing the result to an AI.
 
+**Live:** https://ifadini.github.io/Hackathon-Frontend-Tool-Website/ (deployed automatically from `main` by GitHub Actions). Everything you do is saved only in your own browser.
+
 Palette Studio shows a realistic mock landing page ("Lumen"). You can recolour every part of it: navbar, hero, buttons, cards, text, forms, alerts and footer. You can try random or preset palettes, check WCAG contrast, and write notes and reference links. When you're done, export a **Markdown design brief** that an AI such as Claude can turn into a real site.
 
 ![Palette Studio: element list, live preview, colour editor](docs/screenshot.jpg)
